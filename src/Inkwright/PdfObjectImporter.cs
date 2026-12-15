@@ -13,6 +13,16 @@ internal sealed class PdfObjectImporter(PdfDocument source, PdfDocument target)
 
     private readonly Dictionary<int, PdfObjectId> _map = [];
     private readonly HashSet<int> _sourcePages = Number(source);
+    private Merging.PageSelection? _selection;
+
+    internal PdfDictionary Project(PdfDictionary original) => _selection?.Project(original) ?? original;
+
+    internal void MapStructureRoot(PdfObjectId root)
+    {
+        PdfValue original = source.Catalog[PdfNames.StructTreeRoot];
+        if (original.IsReference)
+            _map[original.AsReference.Number] = root;
+    }
 
     /// <summary>
     /// Reserves a place for every page that is about to be imported, so that a link from one of them
@@ -26,6 +36,9 @@ internal sealed class PdfObjectImporter(PdfDocument source, PdfDocument target)
             if (page.Id.IsValid && !_map.ContainsKey(page.Id.Number))
                 _map[page.Id.Number] = target.AddObject(PdfValue.Null);
         }
+
+        if (_map.Count < source.Pages.Count)
+            _selection = Merging.PageSelection.Excluding(source, source.Pages.Where(page => !_map.ContainsKey(page.Id.Number)));
     }
 
     /// <summary>Copies a page, cutting the link to its old parent so the source tree is not dragged along.</summary>
@@ -148,6 +161,7 @@ internal sealed class PdfObjectImporter(PdfDocument source, PdfDocument target)
 
     private PdfDictionary CopyDictionary(PdfDictionary original, int depth)
     {
+        original = Project(original);
         var copy = new PdfDictionary(original.Count);
         foreach (KeyValuePair<PdfName, PdfValue> entry in original)
             copy.Set(entry.Key, CopyValue(entry.Value, depth + 1));

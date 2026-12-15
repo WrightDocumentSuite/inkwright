@@ -24,6 +24,7 @@ public sealed partial class PdfReader : IPdfStreamPayloadReader
 
     IPdfStreamDecodePolicy? IPdfStreamDecodePolicyProvider.DecodePolicy => _options.StreamDecodePolicy;
 
+    private int _highestXrefStreamNumber;
     private bool _protectedObjectZeroSeen;
     private bool _protectedObjectZeroInvalid;
     private XrefEntry? _protectedObjectZeroEntry;
@@ -3123,6 +3124,11 @@ public sealed partial class PdfReader : IPdfStreamPayloadReader
                 "A protected cross-reference stream has no valid entry for itself.");
         }
 
+        // A tolerant read can accept a stream omitted from its own Index and Size.
+        // Readers may still cache it under this number when following Prev.
+        if (id.Number == int.MaxValue)
+            throw new PdfFormatException("The cross-reference stream leaves no available object numbers.");
+        _highestXrefStreamNumber = Math.Max(_highestXrefStreamNumber, id.Number);
         return dictionary;
 
         static bool ContainsFilter(PdfValue value, PdfName expected)

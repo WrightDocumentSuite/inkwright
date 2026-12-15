@@ -24,9 +24,13 @@ foreach ((string name, PdfAConformance level) in new[]
     ("pdfa-3b", PdfAConformance.A3B),
     ("pdfa-3u", PdfAConformance.A3U),
     ("pdfa-4", PdfAConformance.A4),
+    ("pdfa-4e", PdfAConformance.A4E),
+    ("pdfa-4f", PdfAConformance.A4F),
 })
 {
     using PdfDocument document = Build(fontPath, tagged: false);
+    if (level == PdfAConformance.A4F)
+        document.Attachments.Add("annex.txt", "Example"u8.ToArray(), "text/plain", "Annex", AttachmentRelationship.Data);
     PdfAProfile.Apply(document, level, new PdfAOptions { Language = "en" });
     problems += SaveAndCheck(document, Path.Combine(output, name + ".pdf"), level);
 }

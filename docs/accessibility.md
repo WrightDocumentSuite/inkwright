@@ -1,5 +1,9 @@
 # Accessibility: PDF/UA
 
+When also targeting PDF/A, apply both profiles and validate both claims on the saved file.
+For PDF/A parts 1–3 the combined XMP packet includes the PDF/UA identification extension
+schema. See [archival metadata](archival.md#factur-x-and-zugferd).
+
 ## What It Is and What to Expect
 
 PDF/UA is a PDF accessibility profile standardized as ISO 14289. Part 1 (2014) is based on

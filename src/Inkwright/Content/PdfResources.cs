@@ -11,12 +11,14 @@ public sealed class PdfResources
 {
     private readonly PdfDocument _document;
     private readonly PdfDictionary _dictionary;
+    private readonly PdfObjectId _owner;
     private readonly Dictionary<(string Category, PdfValue Value), PdfName> _byValue = [];
 
-    internal PdfResources(PdfDocument document, PdfDictionary dictionary)
+    internal PdfResources(PdfDocument document, PdfDictionary dictionary, PdfObjectId owner = default)
     {
         _document = document;
         _dictionary = dictionary;
+        _owner = owner;
     }
 
     /// <summary>The resource dictionary being filled in.</summary>
@@ -84,6 +86,9 @@ public sealed class PdfResources
         while (bucket.ContainsKey(name));
 
         bucket.Set(name, value);
+        // A category can be indirect even when Resources itself is inline.
+        PdfValue raw = _dictionary[category];
+        _document.MarkChanged(raw.IsReference ? raw.AsReference : _owner);
         _byValue[(prefix, value)] = name;
         return name;
     }

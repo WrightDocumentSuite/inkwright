@@ -84,7 +84,7 @@ public static class PdfUaProfile
         };
         metadata.CopyFrom(document.Info);
         metadata.Title = title;
-        metadata.ApplyTo(document);
+        metadata.MergeInto(document);
     }
 
     private static void PreparePartTwo(PdfDocument document)

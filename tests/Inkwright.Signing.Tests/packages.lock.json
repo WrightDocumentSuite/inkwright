@@ -119,20 +119,20 @@
       "inkwright.forms": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.1.4, )"
+          "Inkwright": "[0.2.0, )"
         }
       },
       "inkwright.layout": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.1.4, )"
+          "Inkwright": "[0.2.0, )"
         }
       },
       "inkwright.signing": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.1.4, )",
-          "Inkwright.Forms": "[0.1.4, )",
+          "Inkwright": "[0.2.0, )",
+          "Inkwright.Forms": "[0.2.0, )",
           "System.Security.Cryptography.Pkcs": "[10.0.13, )"
         }
       },

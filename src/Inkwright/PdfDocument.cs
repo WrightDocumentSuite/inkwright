@@ -281,7 +281,7 @@ public sealed partial class PdfDocument : IPdfResolver, IDisposable
     /// Copies some of this document's pages into a new one, keeping the bookmarks, destinations,
     /// fields and structure that still lead somewhere and dropping the ones that do not.
     /// </summary>
-    /// <param name="indices">The zero-based indices of the pages to take, in the order wanted.</param>
+    /// <param name="indices">Distinct zero-based indices of the pages to take, in the order wanted.</param>
     public PdfDocument ExtractPages(params IEnumerable<int> indices)
     {
         ArgumentNullException.ThrowIfNull(indices);
@@ -295,8 +295,16 @@ public sealed partial class PdfDocument : IPdfResolver, IDisposable
         }
 
         var extracted = Create();
-        extracted.Pages.ImportMany(this, wanted);
-        return extracted;
+        try
+        {
+            extracted.Pages.ImportMany(this, wanted);
+            return extracted;
+        }
+        catch
+        {
+            extracted.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

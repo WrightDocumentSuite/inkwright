@@ -9,7 +9,9 @@ merged.Save("book.pdf");
 using PdfDocument chapter = book.ExtractPages(0, 1, 2, 7);
 ```
 
-Source documents are not modified: pages are copied, not moved.
+The source stays unchanged. Each page must occur once at most in a call to `ExtractPages`
+or `ImportMany`. Repeated, removed or foreign pages raise `ArgumentException` before copying.
+Use separate calls to `Import` for independent copies of a single page without catalog data.
 
 ## What Moves Besides Pages
 
@@ -21,11 +23,20 @@ Copying pages is the easy half of merging. Bookmarks that point to them, names o
 | Named destinations | conflicting names are renamed; references to them are redirected |
 | AcroForm fields | conflicting full names are renamed (§12.7.3.2); `/DR`, `/DA`, `/Q`, and `/CO` are merged |
 | Structure tree | `/StructParents` and `/StructParent` keys are shifted; `/ParentTree` is rebuilt (§14.7.4.4) |
-| Page labels | ranges shift to wherever the pages landed |
+| Page labels | source numbering, style and prefix follow each page, including reordered selections |
 | Attachments | conflicting names are renamed |
 | Layers | groups and the off list are transferred; otherwise hidden content would become visible |
 
 What the target document already had stays as it was: a resource name the target already owned keeps its previous meaning; otherwise its own fields would redraw with someone else's fonts.
+
+## Selecting a subset
+
+Extracting or removing pages prunes their widgets, empty field branches, calculation references
+and page-specific structure entries. A group that loses children also loses its combined text
+alternative. Reopen any existing form handle after changing the page set. Shared fields keep the
+value displayed by surviving widgets. Document attachments are still copied. Use a full save with
+`RemoveUnusedObjects = true` to discard unreachable earlier objects. Page selection alone does
+not sanitize metadata, embedded files or other document-wide references.
 
 ## Why a Bookmark Loses Its Name
 

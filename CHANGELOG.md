@@ -5,6 +5,29 @@ public API is pre-1.0; breaking changes are called out explicitly.
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-15
+
+### Changed
+
+- **Breaking**. Password fields reject nonempty assignments. FDF and XFDF imports skip
+  password values and warn. Passwords are omitted from field appearances and exports.
+- **Breaking**. `ExtractPages` and `ImportMany` reject repeated, removed and foreign pages
+  before copying. Use separate page imports for independent copies.
+- Text appearances use the drawing font's character codes. Set `PdfForm.AppearanceFont` for
+  reproducible output. Missing glyphs now raise an error before a value is replaced.
+
+### Fixed
+
+- Path-based saves replace the destination only after the new PDF has been written and closed.
+- Redaction accounts for rotated and reflected text and retains pending marks on failure.
+  Selected pages and redacted widgets no longer leave the corresponding excluded fields behind.
+  Page selection also filters tagged content and preserves the selected page labels.
+- Incremental saves track indirect resource dictionaries and separate widgets and reserve
+  object numbers used by cross-reference streams missing from their own index.
+- Profile helpers preserve other XMP declarations and extension schemas. The veraPDF sample
+  gate now covers PDF/A-4e and PDF/A-4f.
+- Reading and editing embedded files works across child nodes of a name tree.
+
 ## 0.1.5 — 2026-11-09
 
 ### Added

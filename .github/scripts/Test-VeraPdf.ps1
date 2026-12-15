@@ -82,7 +82,7 @@ if (Test-Path -LiteralPath $KnownFailures) {
 $flavours = @{
     'pdfa-1a' = '1a'; 'pdfa-1b' = '1b'; 'pdfa-2a' = '2a'; 'pdfa-2b' = '2b'; 'pdfa-2u' = '2u'
     'pdfa-3a' = '3a'; 'pdfa-3b' = '3b'; 'pdfa-3u' = '3u'; 'pdfa-4'  = '4';  'pdfua-1' = 'ua1'
-    'pdfua-2' = 'ua2'
+    'pdfua-2' = 'ua2'; 'pdfa-4e' = '4e'; 'pdfa-4f' = '4f'
 }
 
 $failures = [Collections.Generic.List[string]]::new()

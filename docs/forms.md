@@ -22,11 +22,25 @@ Fields are addressed by full name—the way someone filling the form thinks abou
 
 `PdfFormField` knows the type (`Text`, `CheckBox`, `RadioButton`, `PushButton`, `ComboBox`, `ListBox`, `Signature`), flags, tooltip, length limit, option list, toggle states, and rectangle on the page.
 
+Password fields accept clearing only. A nonempty assignment throws `InvalidOperationException`.
+XFDF and FDF imports skip these fields with a warning and exports omit their values.
+Regeneration and flattening draw an empty field. A pre-existing value is still accessible
+through `Value` and `ReadValues()`. Clearing it cannot erase earlier incremental revisions.
+
 ## Appearance streams
 
 The specification allows a reader to build field appearance from the `/DA` string, but many readers do not. So the library builds appearance itself: after each value write, text fields, lists, and combo boxes get a fresh XObject with text clipped to the frame and aligned per `/Q`. Toggle buttons already carry an appearance for each state—only the selection changes.
 
-Because of this, a filled form looks filled everywhere, not only in one viewer.
+An incremental save tracks the field and the individual widget objects, so the appearance
+travels with a changed value even when the widget is stored separately from its field.
+Clearing a check box or radio group also sets its widgets to `Off`.
+
+The value uses PDF text encoding. The appearance uses codes from the actual drawing font.
+If the field's simple font cannot represent all characters, Inkwright tries installed fonts
+and embeds a matching font. Set `form.AppearanceFont = document.Fonts.Embed("MyFont.ttf")`
+before filling or flattening for consistent results across hosts. Set it again after reopening.
+A missing glyph raises `InvalidOperationException` before replacing the value or removing fields.
+Use a font that covers the entire field. Font selection alone does not provide complex script shaping.
 
 ## Formatting like Acrobat
 

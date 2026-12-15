@@ -216,6 +216,17 @@ The thirteenth permissions bit is cleared in the process. For the password handl
 
 The library reports permissions but does not enforce them: a ban on printing or copying is guidance for the reader, not a lock. Code that must comply should check `SourcePermissions` itself.
 
+## Saving to a file
+
+Incremental saves include changed resource dictionaries even when the page and its fonts
+live in separate objects. Object numbering also reserves cross-reference streams that a
+producer omitted from its own index.
+
+The path overloads of `Save`, `SaveAsync` and `SaveIncremental` write a temporary sibling first.
+The destination is replaced only after the new file closes successfully. Allow free space for both
+copies and write permission in the directory. On Unix the new file is created for the owner only.
+Stream overloads leave commit and rollback to the caller. A full rewrite can invalidate signatures.
+
 ## Pages
 
 ```csharp
@@ -290,13 +301,23 @@ Console.WriteLine($"Removed {result.GlyphsRemoved} glyphs and {result.ImagesRemo
 document.Save("sanitized.pdf", new PdfSaveOptions { RemoveUnusedObjects = true });
 ```
 
-Character codes whose bounding boxes intersect a redaction rectangle are stripped from `Tj`, `TJ`, `'`, and `"` operators and replaced by exact `TJ` positioning adjustments so surviving text on the same line does not shift. Intersecting inline images, image XObjects (plus unreferenced `/XObject` resource entries), and annotations are removed before painting the redaction box as an `/Artifact`. Always save with ` Save(...)` (full rewrite) and `RemoveUnusedObjects = true` rather than `SaveIncremental`, because an incremental update appends to the file without erasing earlier revisions.
+Character codes whose bounding boxes intersect a redaction rectangle are stripped from `Tj`, `TJ`, `'`, and `"` operators and replaced by exact `TJ` positioning adjustments so surviving text on the same line does not shift. Intersecting inline images, image XObjects (plus unreferenced `/XObject` resource entries), and annotations are removed before painting the redaction box as an `/Artifact`. Always save with `Save(...)` (full rewrite) and `RemoveUnusedObjects = true`. Incremental updates retain earlier revisions.
 
 Text alternatives go with the content they describe. `ActualText`, `Alt` and `E` are removed from each marked-content sequence containing a removed glyph or image, and from the structure element that owns it plus that element's ancestors, because they restate the removed content and nothing maps their characters to individual glyphs. After a partial overlap, extraction therefore falls back to the surviving glyphs. `PdfRedactionResult.SemanticEntriesRemoved` counts the entries removed.
 
 Redaction is local to the placement it selects. A Form XObject drawn on several pages, or twice on one page, is copied for the placement that changes; the others keep the original. To remove something everywhere it appears, use `document.RedactText`, which visits every page; nothing changes a shared object for all its placements at once. A form nothing else draws keeps its object number, so structure references to it stay valid. Shared resource dictionaries lose an entry only once no content stream still uses it.
 
 When content cannot be checked against the regions, the operation throws `PdfRedactionException` and leaves that page's content as it was: text in a font that cannot be resolved, Form XObjects nested more than 12 levels deep or drawing themselves. Treat this as a failed redaction and do not publish the file. Text inside tiling patterns and Type 3 glyph procedures is not examined, and outlines, metadata and attachments are outside the operation.
+
+Redaction rectangles are in page user space. Glyph cells are transformed with the text and
+graphics matrices, including rotation and reflection. Their axis-aligned bounds are conservative
+for skewed text. Applying marks consumes them only after a successful page rewrite. If a later
+page fails, reopen the original before retrying the whole document.
+
+With annotation removal enabled, redacting a widget also removes its field and calculation-order
+entry when the final widget is removed. Reopen any cached form model after this operation. A
+partial redaction of a field shared by several widgets or backed by XFA is refused because the
+other representation could still disclose the value.
 
 ## How Pages Are Named
 

@@ -113,10 +113,9 @@ internal static class FdfFields
             if (kids.Count > 0)
                 node.Set(Kids, PdfValue.Array(kids));
         }
-        else if (effective != "Sig")
+        else if (effective != "Sig" && !XfdfFields.IsPassword(field))
         {
-            // A signature value means nothing away from the file it signed (§12.7.8.3.2), so it is
-            // the one field type that exports no value.
+            // Signatures are tied to the source file. Passwords must stay out of exchange data.
             if (!value.IsNull)
                 node.Set(V, importer.Import(value));
 

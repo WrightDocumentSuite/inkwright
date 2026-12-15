@@ -179,26 +179,22 @@ public sealed class PdfFormField
     }
 
     /// <summary>The widget annotations that show this field on a page.</summary>
-    public IReadOnlyList<PdfDictionary> Widgets
+    public IReadOnlyList<PdfDictionary> Widgets => [.. WidgetEntries().Select(entry => entry.Widget)];
+
+    internal IEnumerable<(PdfDictionary Widget, PdfObjectId Owner)> WidgetEntries()
     {
-        get
+        if (Dictionary.ContainsKey(PdfName.Get("Rect")))
+            yield return (Dictionary, Id);
+
+        PdfName key = PdfName.Get("Kids");
+        if (Dictionary.GetArray(key) is not { } kids)
+            yield break;
+
+        PdfObjectId owner = Dictionary[key].IsReference ? Dictionary[key].AsReference : Id;
+        for (int i = 0; i < kids.Count; i++)
         {
-            List<PdfDictionary> widgets = [];
-
-            // A field with one widget merges the two dictionaries; otherwise the widgets are kids.
-            if (Dictionary.ContainsKey(PdfName.Get("Rect")))
-                widgets.Add(Dictionary);
-
-            if (Dictionary.GetArray(PdfName.Get("Kids")) is { } kids)
-            {
-                for (int i = 0; i < kids.Count; i++)
-                {
-                    if (kids.Get(i).AsDictionary is { } kid && kid.ContainsKey(PdfName.Get("Rect")))
-                        widgets.Add(kid);
-                }
-            }
-
-            return widgets;
+            if (kids.GetDictionary(i) is { } kid && kid.ContainsKey(PdfName.Get("Rect")))
+                yield return (kid, kids[i].IsReference ? kids[i].AsReference : owner);
         }
     }
 
@@ -216,28 +212,40 @@ public sealed class PdfFormField
     /// The value as a viewer would show it: the stored value put through the field's format. A
     /// total stored as <c>1234.5</c> reads back as <c>$1,234.50</c> when the field says so.
     /// </summary>
-    public string DisplayValue => Format.Apply(Value);
+    public string DisplayValue => IsPassword ? string.Empty : Format.Apply(Value);
 
     /// <summary>Sets the value and regenerates the appearance so every viewer shows it.</summary>
     /// <param name="value">The new value, or <see langword="null"/> to clear the field.</param>
+    /// <exception cref="InvalidOperationException">A password field cannot persist nonempty input.</exception>
     public void SetValue(string? value)
     {
+        if (IsPassword && !string.IsNullOrEmpty(value))
+            throw new InvalidOperationException("Password fields cannot store nonempty input in a PDF.");
+
+        // Resolve glyph coverage before replacing a value that already has a usable appearance.
+        if (Type is PdfFieldType.Text or PdfFieldType.ComboBox or PdfFieldType.ListBox)
+            _form.AppearanceGenerator.Update(this, IsPassword ? string.Empty : Format.Apply(value));
+
         PdfName key = PdfName.Get("V");
 
-        if (value is null)
+        if (Type is PdfFieldType.CheckBox or PdfFieldType.RadioButton)
         {
-            Dictionary.Remove(key);
-        }
-        else if (Type is PdfFieldType.CheckBox or PdfFieldType.RadioButton)
-        {
-            PdfName state = PdfName.Get(value);
-            Dictionary.Set(key, PdfValue.Name(state));
+            PdfName state = PdfName.Get(value ?? "Off");
+            if (value is null)
+                Dictionary.Remove(key);
+            else
+                Dictionary.Set(key, PdfValue.Name(state));
 
-            foreach (PdfDictionary widget in Widgets)
+            foreach (var (widget, owner) in WidgetEntries())
             {
                 bool on = widget.GetDictionary(PdfName.Get("AP"))?.GetDictionary(PdfName.Get("N"))?.ContainsKey(state) == true;
                 widget.Set(PdfName.Get("AS"), PdfValue.Name(on ? state : PdfName.Get("Off")));
+                _form.Document.MarkChanged(owner);
             }
+        }
+        else if (value is null)
+        {
+            Dictionary.Remove(key);
         }
         else
         {
@@ -245,7 +253,6 @@ public sealed class PdfFormField
         }
 
         _form.Document.MarkChanged(Id);
-        _form.AppearanceGenerator.Update(this);
     }
 
     internal PdfValue Inherited(PdfName key)
@@ -271,5 +278,7 @@ public sealed class PdfFormField
     }
 
     /// <inheritdoc />
-    public override string ToString() => $"{Type} '{FullName}' = {Value ?? "(empty)"}";
+    public override string ToString() => IsPassword
+        ? $"{Type} '{FullName}' (password)"
+        : $"{Type} '{FullName}' = {Value ?? "(empty)"}";
 }

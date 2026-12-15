@@ -21,8 +21,8 @@ and check `git status` before treating its CI result as release evidence.
 From the clean public `inkwright` root:
 
 ```bash
-VERSION=0.1.5
-BASELINE_VERSION=0.1.4
+VERSION=0.2.0
+BASELINE_VERSION=0.1.5
 PACKAGE_DIR="artifacts/packages/$VERSION"
 PUBLIC_SHA=$(git rev-parse HEAD)
 export NUGET_PACKAGES="$PWD/artifacts/nuget-cache/$VERSION"
@@ -39,7 +39,7 @@ dotnet pack Inkwright.slnx -c Release --no-restore \
   --output "$PACKAGE_DIR"
 ```
 
-The validation properties must also be present during restore: they add the five 0.1.4 packages as
+The validation properties must also be present during restore: they add the five 0.1.5 packages as
 `PackageDownload` baselines. Passing them only to `dotnet pack --no-restore` leaves no baseline
 `.nupkg` for the API compatibility task.
 
@@ -50,8 +50,8 @@ lock-file diff, commit it with the dependency change, and then repeat the locked
 
 The `Version` parameter is intentionally set on the release command: the same commit can be built as prerelease (`0.2.0-preview.1`) or stable without editing the project. If the parameter is omitted, the value from `Directory.Build.props` is used.
 
-Versions `0.1.0` through `0.1.4` have already been published and cannot be replaced. The examples
-use `0.1.5`; query the NuGet flat-container index immediately before a later release and raise
+Versions `0.1.0` through `0.1.5` have already been published and cannot be replaced. The examples
+use `0.2.0`; query the NuGet flat-container index immediately before a later release and raise
 `VERSION` when needed rather than relying on `--skip-duplicate`, which would silently leave the old
 package on nuget.org.
 
@@ -65,7 +65,7 @@ check `.nuspec`, `README.md`, `NOTICE`, `lib/net10.0`, dependencies, and for `In
 Run the repository gates against that exact directory rather than inspecting an older wildcard:
 
 ```powershell
-$VERSION = '0.1.5'
+$VERSION = '0.2.0'
 $PACKAGE_DIR = "artifacts/packages/$VERSION"
 $PUBLIC_SHA = (git rev-parse HEAD).Trim()
 ./.github/scripts/Test-Packages.ps1 `
@@ -98,7 +98,7 @@ takes it from there and no longer looks at the local feed. A rebuilt package wit
 can sit untouched while the smoke test verifies yesterday's bytes.
 
 ```bash
-VERSION=0.1.5
+VERSION=0.2.0
 PUBLIC_ROOT="/absolute/path/to/public/inkwright"
 PACKAGE_DIR="$PUBLIC_ROOT/artifacts/packages/$VERSION"
 SMOKE_ROOT=$(mktemp -d)
@@ -145,7 +145,7 @@ before the first push; none may already list the version. Push dependencies in o
 each prerequisite is indexed before pushing its dependants:
 
 ```bash
-VERSION=0.1.5
+VERSION=0.2.0
 PACKAGE_DIR="artifacts/packages/$VERSION"
 SOURCE=https://api.nuget.org/v3/index.json
 
@@ -201,7 +201,7 @@ exact runtime PDB in each symbol package and validates the canonical Source Link
 
 ## SDK servicing and lock files
 
-This release uses exactly .NET SDK 10.0.403 (`global.json`, roll-forward disabled).
+This release uses exactly .NET SDK 10.0.404 (`global.json`, roll-forward disabled).
 The SDK supplies implicit linker dependencies, so changing its servicing patch can
 invalidate a locked restore even when the explicit package references are unchanged.
 To service the SDK, update `global.json`, restore with `--force-evaluate`, review the
@@ -213,6 +213,6 @@ This retains the existing `dotnet test`, TRX, filters, and coverage commands whi
 removing the unused, deprecated Microsoft.Testing.Platform.MSBuild 1.9.1 dependency.
 Do not switch to the MTP v2 package without migrating those commands together.
 
-Main now validates against the published 0.1.5 API. The commands above reproduce the 0.1.5 release, which was validated against 0.1.4; use the latest published baseline for a later release.
+The 0.2.0 release uses 0.1.5 as the API baseline. Keep the last published version as the baseline until all five new packages are available.
 
 For a just-published dependency, isolate both `NUGET_PACKAGES` and `NUGET_HTTP_CACHE_PATH`. A clean packages directory alone can still reuse an older HTTP version index and produce NU1102. Use `dotnet restore --no-http-cache` when refreshing the new release graph, then repeat locked restore; do not clear unrelated developer caches.

@@ -375,12 +375,9 @@ internal static partial class PdfRedactor
                 0, _state.FontSize,
                 0, _state.Rise) * textMatrix * _state.Transform;
 
-            PdfPoint origin = render.Transform(PdfPoint.Origin);
-            PdfPoint advance = render.Transform(new PdfPoint(glyphWidth, 0));
-            PdfPoint up = render.Transform(new PdfPoint(0, 1));
-            double drawn = origin.DistanceTo(advance);
-            double height = origin.DistanceTo(up);
-            return PdfRectangle.FromSize(origin.X, origin.Y, drawn, height);
+            // Construct the cell in text space first. Taking the lengths of its axes loses
+            // their direction and puts rotated or reflected glyphs on the wrong side of the pen.
+            return new PdfRectangle(0, -0.22, glyphWidth, 1).Transform(render);
         }
 
         private static void FlushSurvivingBytes(List<byte> surviving, PdfArray output)

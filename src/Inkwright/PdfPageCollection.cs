@@ -50,12 +50,24 @@ public sealed class PdfPageCollection : IReadOnlyList<PdfPage>
 
     /// <summary>Removes a page.</summary>
     /// <param name="index">The page to remove.</param>
-    public void RemoveAt(int index) => _pages.RemoveAt(index);
+    public void RemoveAt(int index)
+    {
+        Merging.PageSelection.Excluding(_document, [_pages[index]])?.Apply();
+        _pages.RemoveAt(index);
+        _document.InvalidateStructure();
+    }
 
     /// <summary>Removes a page.</summary>
     /// <param name="page">The page to remove.</param>
     /// <returns>Whether the page belonged to this document.</returns>
-    public bool Remove(PdfPage page) => _pages.Remove(page);
+    public bool Remove(PdfPage page)
+    {
+        int index = _pages.IndexOf(page);
+        if (index < 0)
+            return false;
+        RemoveAt(index);
+        return true;
+    }
 
     /// <summary>Moves a page to a different position.</summary>
     /// <param name="from">The page's current index.</param>
@@ -110,12 +122,20 @@ public sealed class PdfPageCollection : IReadOnlyList<PdfPage>
     /// </summary>
     /// <param name="source">The document to copy from.</param>
     /// <param name="pages">The pages to copy; they must belong to <paramref name="source"/>.</param>
+    /// <exception cref="ArgumentException">A page is repeated or absent from the source.</exception>
     public IReadOnlyList<PdfPage> ImportMany(PdfDocument source, IEnumerable<PdfPage> pages)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(pages);
 
         List<PdfPage> wanted = [.. pages];
+        var available = new HashSet<PdfPage>(source.Pages, ReferenceEqualityComparer.Instance);
+        foreach (PdfPage page in wanted)
+        {
+            if (!available.Remove(page))
+                throw new ArgumentException("Each page must be a distinct member of the source document.", nameof(pages));
+        }
+
         var importer = new PdfObjectImporter(source, _document);
 
         // Every page is spoken for before the first one is copied, so links between them survive.

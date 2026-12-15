@@ -8,6 +8,81 @@ namespace Inkwright.Tests;
 public class MergeTests
 {
     [Fact]
+    public void RejectsRepeatedPagesBeforeCopying()
+    {
+        using var source = Build("part", 2);
+        using var target = PdfDocument.Create();
+        Assert.Throws<ArgumentException>(() => source.ExtractPages(1, 0, 1));
+        Assert.Throws<ArgumentException>(() => target.Pages.ImportMany(source, [source.Pages[1], source.Pages[1]]));
+        Assert.Empty(target.Pages);
+    }
+
+    [Fact]
+    public void RejectsForeignAndRemovedPagesBeforeCopying()
+    {
+        using var source = Build("part", 2);
+        using var other = Build("other", 1);
+        using var target = PdfDocument.Create();
+        var removed = source.Pages[1];
+        source.Pages.RemoveAt(1);
+        Assert.Throws<ArgumentException>(() => target.Pages.ImportMany(source, [source.Pages[0], other.Pages[0]]));
+        Assert.Throws<ArgumentException>(() => target.Pages.ImportMany(source, [removed]));
+        Assert.Empty(target.Pages);
+    }
+
+    [Fact]
+    public void PreservesLabelsAcrossReorderedAndDiscontinuousSelections()
+    {
+        using var source = Build("part", 5);
+        source.PageLabels.Set([new PageLabelRange(0, PageLabelStyle.LowercaseRoman),
+            new PageLabelRange(2, PageLabelStyle.Decimal, "A-", 10)]);
+        using var selection = source.ExtractPages(4, 1, 3);
+        using var result = PdfDocument.Load(selection.ToArray());
+        Assert.Equal(["A-12", "ii", "A-11"], result.PageLabels.All());
+
+        using var target = Build("front", 1);
+        target.Pages.ImportMany(source, [source.Pages[3], source.Pages[4], source.Pages[0]]);
+        Assert.Equal(["1", "A-11", "A-12", "i"], target.PageLabels.All());
+        Assert.Equal(3, target.PageLabels.Ranges.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExcludesOtherPagesFromTagsAndMarkdown(bool extract)
+    {
+        using var source = Build("part", 2);
+        var tree = new Tagging.StructureTreeBuilder(source) { Language = "en" };
+        var root = tree.AddRoot("Document");
+        root.ActualText = "Combined alternative";
+        for (int i = 0; i < 2; i++)
+        {
+            PdfPage page = source.Pages[i];
+            int mcid = tree.NextMarkedContentId(page);
+            string content = System.Text.Encoding.ASCII.GetString(page.GetContent());
+            page.SetContent(System.Text.Encoding.ASCII.GetBytes($"/P << /MCID {mcid} >> BDC\n{content}\nEMC"));
+            var item = root.Add("P");
+            item.ActualText = i == 0 ? "Keep value" : "Omitted value";
+            item.AddContent(page.Id, mcid);
+        }
+        tree.Build();
+
+        using var loaded = PdfDocument.Load(source.ToArray());
+        using var selected = extract ? loaded.ExtractPages(0) : null;
+        if (!extract)
+            Assert.True(loaded.Pages.Remove(loaded.Pages[1]));
+        byte[] bytes = (selected ?? loaded).ToArray(new PdfSaveOptions { RemoveUnusedObjects = true });
+        using var result = PdfDocument.Load(bytes);
+        Assert.Equal("Keep value", result.ToMarkdown().Text.Trim());
+        var structure = result.Catalog.GetDictionary(PdfNames.StructTreeRoot)!;
+        Assert.Single(PdfNumberTree.Enumerate(structure.GetDictionary(PdfNames.ParentTree)));
+        Assert.DoesNotContain(result.Structure.SelectMany(node => node.Descendants()),
+            node => node.ActualText == "Omitted value");
+        if (extract)
+            Assert.Equal("Combined alternative", loaded.Structure[0].ActualText);
+    }
+
+    [Fact]
     public void JoinsDocumentsInTheOrderGiven()
     {
         using PdfDocument first = Build("first", pages: 2);

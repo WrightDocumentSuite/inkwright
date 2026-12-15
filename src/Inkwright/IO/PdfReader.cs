@@ -473,7 +473,7 @@ public sealed partial class PdfReader : IPdfResolver, IPdfResourceBudgetProvider
     {
         get
         {
-            int max = 0;
+            int max = _highestXrefStreamNumber;
             foreach (int number in _entries.Keys)
                 max = Math.Max(max, number);
 

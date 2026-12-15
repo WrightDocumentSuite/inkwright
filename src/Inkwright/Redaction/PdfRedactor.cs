@@ -24,7 +24,7 @@ internal static partial class PdfRedactor
             return default;
 
         OverlaySpec[] specs = [.. targets.Select(r => new OverlaySpec(r, options.FillColor, options.OverlayText))];
-        return Execute(page, targets, specs, options, extraAnnotationsRemoved: 0);
+        return Execute(page, targets, specs, options);
     }
 
     internal static PdfRedactionResult ApplyAnnotationRedactions(PdfPage page, PdfRedactionOptions? options)
@@ -38,19 +38,22 @@ internal static partial class PdfRedactor
 
         List<PdfRectangle> targets = [];
         List<OverlaySpec> specs = [];
-        int removedAnnotations = 0;
-
         foreach (PdfAnnotation annotation in redactions)
-        {
             CollectAnnotationSpecs(annotation, options, targets, specs);
-            if (page.Annotations.Remove(annotation))
-                removedAnnotations++;
-        }
 
         if (targets.Count == 0)
-            return new PdfRedactionResult(0, 0, 0, removedAnnotations);
+            return default;
 
-        return Execute(page, [.. targets], [.. specs], options, removedAnnotations);
+        // Keep the user's instructions until the rewrite has actually succeeded.
+        PdfRedactionResult result = Execute(page, [.. targets], [.. specs], options, applyingMarks: true);
+        int removed = 0;
+        foreach (PdfAnnotation annotation in redactions)
+        {
+            if (page.Annotations.Remove(annotation))
+                removed++;
+        }
+
+        return result with { AnnotationsRemoved = result.AnnotationsRemoved + removed };
     }
 
     private static void CollectAnnotationSpecs(
@@ -88,8 +91,9 @@ internal static partial class PdfRedactor
         PdfRectangle[] targets,
         OverlaySpec[] specs,
         PdfRedactionOptions options,
-        int extraAnnotationsRemoved)
+        bool applyingMarks = false)
     {
+        var fields = options.RemoveAnnotations ? Merging.PageSelection.ForRedaction(page, targets) : null;
         var rewriter = new StreamRewriter(page.Document, targets, options.RemoveImages);
         PdfDictionary resources = page.Resources;
         PdfObjectId resourcesOwner = page.Dictionary.TryGetRaw(PdfNames.Resources, out PdfValue rawResources) && rawResources.IsReference
@@ -105,11 +109,13 @@ internal static partial class PdfRedactor
             page.Dictionary.GetInteger(PdfNames.StructParents, -1));
         page.SetContent(rewritten);
 
-        int removedAnnotations = extraAnnotationsRemoved;
+        int removedAnnotations = 0;
         if (options.RemoveAnnotations)
         {
+            fields?.Apply();
             removedAnnotations += page.Annotations.RemoveAll(
-                annotation => IntersectsAny(annotation.Rectangle, targets));
+                annotation => (!applyingMarks || annotation.Type != PdfAnnotationType.Redact) &&
+                              IntersectsAny(annotation.Rectangle, targets));
         }
 
         rewriter.Commit(page);
@@ -221,14 +227,14 @@ internal static partial class PdfRedactor
     {
         foreach (PdfRectangle target in targets)
         {
-            if (OverlapsSubstantially(candidate, target))
+            if (Overlaps(candidate, target))
                 return true;
         }
 
         return false;
     }
 
-    private static bool OverlapsSubstantially(PdfRectangle candidate, PdfRectangle target)
+    private static bool Overlaps(PdfRectangle candidate, PdfRectangle target)
     {
         if (candidate.IsEmpty)
             return target.Contains(candidate.Center);
@@ -237,9 +243,8 @@ internal static partial class PdfRedactor
         if (overlap.IsEmpty)
             return false;
 
-        double minWidth = Math.Min(0.5, candidate.Width * 0.15);
-        double minHeight = Math.Min(0.5, candidate.Height * 0.15);
-        return overlap.Width > minWidth && overlap.Height > minHeight;
+        // Allow for floating-point roundoff at shared edges only.
+        return overlap.Width > 1e-8 && overlap.Height > 1e-8;
     }
 
     private readonly record struct OverlaySpec(

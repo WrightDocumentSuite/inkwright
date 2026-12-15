@@ -90,7 +90,9 @@ public sealed class ContentCanvas : IDisposable
     public static ContentCanvas ForPage(PdfPage page)
     {
         ArgumentNullException.ThrowIfNull(page);
-        return new ContentCanvas(page.Document, page, new PdfResources(page.Document, page.Resources));
+        PdfValue raw = page.Dictionary[PdfNames.Resources];
+        PdfObjectId owner = raw.IsReference ? raw.AsReference : page.Id;
+        return new ContentCanvas(page.Document, page, new PdfResources(page.Document, page.Resources, owner));
     }
 
     /// <summary>Starts drawing into a standalone stream, such as a form or an appearance.</summary>

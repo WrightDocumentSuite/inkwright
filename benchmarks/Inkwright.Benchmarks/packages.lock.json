@@ -180,7 +180,7 @@
       "inkwright.layout": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.1.4, )"
+          "Inkwright": "[0.2.0, )"
         }
       },
       "Microsoft.CodeAnalysis.Analyzers": {

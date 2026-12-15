@@ -55,7 +55,10 @@ public static class PdfNameTree
         return tree;
     }
 
-    private static IEnumerable<(string Key, PdfValue Value)> Walk(PdfDictionary node, int depth)
+    internal static IEnumerable<(string Key, PdfValue Value)> EnumerateRaw(PdfDictionary? root) =>
+        root is null ? [] : Walk(root, 0, raw: true);
+
+    private static IEnumerable<(string Key, PdfValue Value)> Walk(PdfDictionary node, int depth, bool raw = false)
     {
         if (depth > MaxDepth)
             yield break;
@@ -65,7 +68,7 @@ public static class PdfNameTree
             for (int i = 0; i + 1 < names.Count; i += 2)
             {
                 if (names.Get(i).AsTextString is { } key)
-                    yield return (key, names.Get(i + 1));
+                    yield return (key, raw ? names[i + 1] : names.Get(i + 1));
             }
         }
 
@@ -77,7 +80,7 @@ public static class PdfNameTree
             if (kids.GetDictionary(i) is not { } kid)
                 continue;
 
-            foreach ((string key, PdfValue value) in Walk(kid, depth + 1))
+            foreach ((string key, PdfValue value) in Walk(kid, depth + 1, raw))
                 yield return (key, value);
         }
     }

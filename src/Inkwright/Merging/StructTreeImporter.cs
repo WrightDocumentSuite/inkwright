@@ -19,10 +19,12 @@ internal sealed class StructTreeImporter(MergeContext context)
         if (context.Source.Catalog.GetDictionary(PdfNames.StructTreeRoot) is not { } source)
             return;
 
+        source = context.Importer.Project(source);
         if (source.GetArray(PdfNames.K) is not { Count: > 0 } && source[PdfNames.K].IsNull)
             return;
 
         (PdfDictionary root, PdfObjectId rootId) = Root();
+        context.Importer.MapStructureRoot(rootId);
         int shift = NextKey(root);
 
         Renumber(shift);
@@ -39,6 +41,7 @@ internal sealed class StructTreeImporter(MergeContext context)
         MergeParentTree(root, source, shift);
         MergeRoleMap(root, source);
         context.Target.MarkChanged(rootId);
+        context.Target.InvalidateStructure();
     }
 
     /// <summary>
@@ -87,9 +90,9 @@ internal sealed class StructTreeImporter(MergeContext context)
     private void MergeParentTree(PdfDictionary root, PdfDictionary source, int shift)
     {
         List<(int Key, PdfValue Value)> entries =
-            [.. PdfNumberTree.Enumerate(root.GetDictionary(PdfNames.ParentTree))];
+            [.. PdfNumberTree.EnumerateRaw(root.GetDictionary(PdfNames.ParentTree))];
 
-        foreach ((int key, PdfValue value) in PdfNumberTree.Enumerate(source.GetDictionary(PdfNames.ParentTree)))
+        foreach ((int key, PdfValue value) in PdfNumberTree.EnumerateRaw(source.GetDictionary(PdfNames.ParentTree)))
             entries.Add((key + shift, context.Importer.Import(value)));
 
         if (entries.Count == 0)

@@ -62,7 +62,10 @@ public static class PdfNumberTree
         return tree;
     }
 
-    private static IEnumerable<(int Key, PdfValue Value)> Walk(PdfDictionary node, int depth)
+    internal static IEnumerable<(int Key, PdfValue Value)> EnumerateRaw(PdfDictionary? root) =>
+        root is null ? [] : Walk(root, 0, raw: true);
+
+    private static IEnumerable<(int Key, PdfValue Value)> Walk(PdfDictionary node, int depth, bool raw = false)
     {
         if (depth > MaxDepth)
             yield break;
@@ -70,7 +73,7 @@ public static class PdfNumberTree
         if (node.GetArray(PdfNames.Nums) is { } numbers)
         {
             for (int i = 0; i + 1 < numbers.Count; i += 2)
-                yield return ((int)numbers.GetInteger(i), numbers.Get(i + 1));
+                yield return ((int)numbers.GetInteger(i), raw ? numbers[i + 1] : numbers.Get(i + 1));
         }
 
         if (node.GetArray(PdfNames.Kids) is not { } kids)
@@ -81,7 +84,7 @@ public static class PdfNumberTree
             if (kids.GetDictionary(i) is not { } kid)
                 continue;
 
-            foreach ((int key, PdfValue value) in Walk(kid, depth + 1))
+            foreach ((int key, PdfValue value) in Walk(kid, depth + 1, raw))
                 yield return (key, value);
         }
     }

@@ -139,8 +139,9 @@ dotnet run --project .github/verapdf-samples/VeraPdfSamples.csproj -c Release --
 ./.github/scripts/Test-VeraPdf.ps1 -SamplesDirectory artifacts/verapdf/samples -WorkDirectory artifacts/verapdf/tool
 ```
 
-Java and an embeddable Arial or DejaVu Sans font are required. All eleven samples must be present;
-an execution error, missing report or unexplained noncompliant result fails the gate. XML reports
+Java and an embeddable Arial or DejaVu Sans font are required. All thirteen samples, including
+PDF/A-4e and PDF/A-4f with an attachment, must be present. Each is checked by explicit flavour.
+An execution error, missing report or unexplained noncompliant result fails the gate. XML reports
 are saved under the work directory's `reports/` and uploaded by CI even after a failure.
 The gate self-test exits explicitly after its expected-failure cases, because the Actions PowerShell
 wrapper otherwise propagates the last negative test's native exit code.
@@ -166,6 +167,12 @@ The attachment receives `/AFRelationship /Data`, enters the `/EmbeddedFiles` nam
 `/AF` array, and the XMP adds an `fx:` schema with file name, version, and conformance level —
 exactly what an invoice processor uses to find the data.
 
+`AddFacturX`, `PdfAProfile.Apply` and `PdfUaProfile.Declare` merge their XMP properties with
+existing schemas. Applying one after another preserves the other declarations and combines
+extension descriptions by namespace. Explicit `XmpMetadata.ApplyTo` still replaces the packet.
+Validate the final PDF against each claimed profile. A preserved declaration alone does not
+establish conformance or validate the invoice XML.
+
 Attachments are read just as simply:
 
 ```csharp
@@ -174,6 +181,11 @@ foreach (string name in document.Attachments.Names)
 
 byte[]? xml = document.Attachments.Read("factur-x.xml");
 ```
+
+`Names`, `Read` and `Unlist` also work with multi-level embedded-file name trees. Editing
+such a tree rewrites it as one sorted leaf and keeps file specification references shared
+with the associated files array. To discard unlisted objects, save a full rewrite with
+`RemoveUnusedObjects = true`.
 
 Any file can be attached without Factur-X:
 

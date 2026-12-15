@@ -19,6 +19,7 @@ internal sealed class FormImporter(MergeContext context)
         if (context.Source.Catalog.GetDictionary(PdfNames.AcroForm) is not { } source)
             return;
 
+        source = context.Importer.Project(source);
         if (source.GetArray(PdfNames.Fields) is not { Count: > 0 } incoming)
             return;
 

@@ -8,6 +8,46 @@ namespace Inkwright.Tests;
 
 public sealed class RedactionTests
 {
+    [Theory]
+    [InlineData(0, 1, -1, 0, 170, 533, 200.3, 690)]
+    [InlineData(-1, 0, 0, -1, 50, 510, 200, 540)]
+    [InlineData(0, -1, 1, 0, 200, 390, 230, 540)]
+    [InlineData(-1, 0, 0, 1, 50, 540, 200, 570)]
+    public void RemovesTransformedGlyphs(double a, double b, double c, double d,
+        double left, double bottom, double right, double top)
+    {
+        using var source = PdfDocument.Create();
+        PdfPage page = source.Pages.Add();
+        using (var canvas = ContentCanvas.ForPage(page))
+        {
+            canvas.Save().Transform(new PdfMatrix(a, b, c, d, 200, 540))
+                .DrawText("ROTATED", 0, 0, source.Fonts.Helvetica, 28).Restore();
+            canvas.DrawText("Keep", 250, 540, source.Fonts.Helvetica, 28);
+            canvas.Commit();
+        }
+
+        using var loaded = PdfDocument.Load(source.ToArray());
+        var result = loaded.Pages[0].Redact(new PdfRectangle(left, bottom, right, top));
+        Assert.Equal(7, result.GlyphsRemoved);
+        using var saved = PdfDocument.Load(loaded.ToArray(new PdfSaveOptions { RemoveUnusedObjects = true }));
+        Assert.Equal("Keep", saved.Pages[0].ExtractText().Trim());
+    }
+
+    [Fact]
+    public void FailedRedactionKeepsTheMarkForRetry()
+    {
+        using var doc = PdfDocument.Create();
+        var page = doc.Pages.Add();
+        page.SetContent("BT /Missing 16 Tf 64 712 Td (CLASSIFIED) Tj ET"u8.ToArray());
+        var area = PdfRectangle.FromSize(60, 700, 400, 34);
+        page.Annotations.AddRedaction(area);
+        byte[] before = page.GetContent();
+        Assert.Throws<PdfRedactionException>(() => page.ApplyRedactions());
+        Assert.Equal(before, page.GetContent());
+        Assert.Contains(page.Annotations, annotation => annotation.Type == PdfAnnotationType.Redact);
+        Assert.Throws<PdfRedactionException>(() => page.ApplyRedactions());
+    }
+
     [Fact]
     public void RedactText_PhysicallyRemovesTargetSubstringAndPreservesSurroundingText()
     {

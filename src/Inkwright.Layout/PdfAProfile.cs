@@ -138,7 +138,7 @@ public static class PdfAProfile
         document.Info.Producer = PdfDocument.ProducerName;
         document.Info.CreationDate ??= metadata.CreationDate;
         document.Info.ModificationDate = metadata.ModificationDate;
-        metadata.ApplyTo(document);
+        metadata.MergeInto(document);
 
         if (string.IsNullOrEmpty(options.Language))
             return;

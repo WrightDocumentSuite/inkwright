@@ -76,8 +76,7 @@ public sealed partial class PdfDocument
     /// <param name="options">How to lay the appended section out.</param>
     public void SaveIncremental(string path, PdfSaveOptions? options = null)
     {
-        using FileStream stream = File.Create(path);
-        SaveIncremental(stream, options);
+        WriteFile(path, options, incremental: true);
     }
 
     /// <summary>Appends the changes and returns the whole updated file.</summary>

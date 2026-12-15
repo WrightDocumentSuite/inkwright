@@ -44,7 +44,7 @@ internal sealed class PdfDocumentMerger(PdfDocument target)
     }
 
     /// <summary>
-    /// Shifts the source's labelling ranges to where its pages ended up. A document with no labels
+    /// Preserves the label of each selected page in its new position. A document with no labels
     /// of its own still needs one range written for it, or the previous document's roman numerals
     /// would run on into pages that never asked for them.
     /// </summary>
@@ -64,10 +64,31 @@ internal sealed class PdfDocumentMerger(PdfDocument target)
             ranges.Add(new PageLabelRange(offset, PageLabelStyle.Decimal));
         else
         {
-            foreach (PageLabelRange range in incoming)
+            // A selection may begin mid-range, skip pages and change direction.
+            Dictionary<PdfPage, (int Index, PageLabelRange Range)> labels = [];
+            var active = new PageLabelRange(0, PageLabelStyle.Decimal);
+            int next = 0;
+            for (int i = 0; i < context.Source.Pages.Count; i++)
             {
-                if (range.StartIndex < context.Pages.Count)
-                    ranges.Add(range with { StartIndex = range.StartIndex + offset });
+                while (next < incoming.Count && incoming[next].StartIndex <= i)
+                    active = incoming[next++];
+                labels[context.Source.Pages[i]] = (i, active);
+            }
+
+            int previous = -1;
+            for (int i = 0; i < context.Pages.Count; i++)
+            {
+                var (index, range) = labels[context.Pages[i].From];
+                if (i == 0 || index != previous + 1 || index == range.StartIndex)
+                {
+                    ranges.Add(range with
+                    {
+                        StartIndex = offset + i,
+                        Start = (int)Math.Min(int.MaxValue, (long)range.Start + index - range.StartIndex),
+                    });
+                }
+
+                previous = index;
             }
         }
 

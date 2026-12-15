@@ -90,6 +90,12 @@ internal static class XfdfFields
                 continue;
             }
 
+            if (IsPassword(target.Dictionary))
+            {
+                warnings.Add($"Skipped password field '{field.Name}'.");
+                continue;
+            }
+
             SetValue(document, target, field);
             written++;
         }
@@ -132,7 +138,7 @@ internal static class XfdfFields
     {
         // A signature field exports no value (§6.3.3.1): what it holds is a dictionary of
         // certificates and byte ranges, which means nothing away from the file it signed.
-        if (type == "Sig")
+        if (type == "Sig" || IsPassword(field))
             return;
 
         foreach (string text in ValueStrings(value))
@@ -332,6 +338,22 @@ internal static class XfdfFields
 
         document.Attach(PdfValue.Dictionary(field));
         document.MarkChanged(target.Owner);
+    }
+
+    internal static bool IsPassword(PdfDictionary field)
+    {
+        if (InheritedType(field) != "Tx")
+            return false;
+
+        PdfDictionary? current = field;
+        for (int depth = 0; current is not null && depth < MaxDepth; depth++)
+        {
+            if (current.Get(PdfNames.Ff) is { IsNumber: true } flags)
+                return (flags.AsInteger & (1 << 13)) != 0;
+            current = current.GetDictionary(PdfNames.Parent);
+        }
+
+        return false;
     }
 
     private static string? InheritedType(PdfDictionary field)

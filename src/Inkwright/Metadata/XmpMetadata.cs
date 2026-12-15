@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using Inkwright.Cos;
 
 namespace Inkwright.Metadata;
@@ -183,8 +185,96 @@ public sealed class XmpMetadata
     public void ApplyTo(PdfDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        WritePacket(document, Build());
+    }
 
-        byte[] packet = Encoding.UTF8.GetBytes(Build());
+    // Profile helpers own only their declarations. Explicit ApplyTo still replaces the packet.
+    internal void MergeInto(PdfDocument document)
+    {
+        if (document.Catalog.GetStream(PdfNames.Metadata) is not { } previous)
+        {
+            ApplyTo(document);
+            return;
+        }
+
+        XNamespace rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        XNamespace archive = "http://www.aiim.org/pdfa/ns/id/";
+        XNamespace ua = "http://www.aiim.org/pdfua/ns/id/";
+        XName schemas = XName.Get("schemas", "http://www.aiim.org/pdfa/ns/extension/");
+        XName uri = XName.Get("namespaceURI", "http://www.aiim.org/pdfa/ns/schema#");
+
+        using var data = new MemoryStream(previous.Decode().ToArray(), writable: false);
+        using var reader = XmlReader.Create(data, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+        XElement existing = XDocument.Load(reader).Descendants(rdf + "RDF").FirstOrDefault()
+            ?? throw new InvalidOperationException("The existing XMP packet has no RDF container.");
+
+        // PDF/A parts 1–3 require a description of the PDF/UA identification namespace.
+        int? part = PdfAPart ?? PreviousPart(archive);
+        int? uaPart = PdfUaPart ?? PreviousPart(ua);
+        if (part is >= 1 and <= 3 && uaPart.HasValue)
+        {
+            List<XmpSchemaProperty> properties =
+                [new("part", "Integer", "internal", "Part of ISO 14289")];
+            if (uaPart == 2)
+                properties.Add(new("rev", "Integer", "internal", "Revision year of ISO 14289"));
+            AddExtensionSchema(new("PDF/UA identification schema", ua.NamespaceName, "pdfuaid", properties));
+        }
+
+        var packet = XDocument.Parse(Build(), LoadOptions.PreserveWhitespace);
+        XElement target = packet.Descendants(rdf + "RDF").Single();
+        HashSet<XName> replaced = [.. target.Elements(rdf + "Description").Elements().Select(e => e.Name)];
+        XElement? bag = target.Elements(rdf + "Description").Elements(schemas).Elements(rdf + "Bag").FirstOrDefault();
+
+        foreach (XElement description in existing.Elements())
+        {
+            if (description.Name != rdf + "Description" || description.Attribute(rdf + "about")?.Value.Length > 0)
+            {
+                target.Add(description);
+                continue;
+            }
+
+            var carry = new XElement(description);
+            if (bag is not null && carry.Element(schemas)?.Element(rdf + "Bag") is { } oldBag)
+            {
+                foreach (XElement item in oldBag.Elements(rdf + "li"))
+                {
+                    string? key = SchemaUri(item);
+                    if (key is null || !bag.Elements(rdf + "li").Any(entry => SchemaUri(entry) == key))
+                        bag.Add(item);
+                }
+            }
+
+            carry.Elements().Where(e => Replaced(e.Name)).Remove();
+            carry.Attributes().Where(a => !a.IsNamespaceDeclaration && Replaced(a.Name)).Remove();
+            if (carry.HasElements || carry.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != rdf + "about"))
+                target.Add(carry);
+        }
+
+        WritePacket(document, packet.ToString(SaveOptions.DisableFormatting));
+
+        int? PreviousPart(XNamespace ns)
+        {
+            foreach (XElement description in existing.Elements(rdf + "Description"))
+            {
+                string? value = description.Element(ns + "part")?.Value ?? description.Attribute(ns + "part")?.Value;
+                if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number))
+                    return number;
+            }
+
+            return null;
+        }
+
+        string? SchemaUri(XElement item) => item.Element(uri)?.Attribute(rdf + "resource")?.Value
+            ?? item.Element(uri)?.Value.Trim() ?? item.Attribute(uri)?.Value;
+
+        bool Replaced(XName name) => replaced.Contains(name) ||
+            (PdfAPart.HasValue && name.Namespace == archive) ||
+            (PdfUaPart.HasValue && name.Namespace == ua);
+    }
+
+    private static void WritePacket(PdfDocument document, string xml)
+    {
+        byte[] packet = Encoding.UTF8.GetBytes(xml);
 
         // A metadata stream must stay readable to tools that do not parse PDF, so it is never filtered.
         var stream = PdfStream.FromData(packet, compress: false);

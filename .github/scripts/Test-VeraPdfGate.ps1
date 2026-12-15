@@ -8,7 +8,7 @@ $temporary = Join-Path ([IO.Path]::GetTempPath()) ('verapdf-gate-' + [guid]::New
 $samples = New-Item -ItemType Directory -Path (Join-Path $temporary 'samples')
 $tool = New-Item -ItemType Directory -Path (Join-Path $temporary 'tool/verapdf')
 $gate = Join-Path $PSScriptRoot 'Test-VeraPdf.ps1'
-$names = 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3a', 'pdfa-3b', 'pdfa-3u', 'pdfa-4', 'pdfua-1', 'pdfua-2'
+$names = 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3a', 'pdfa-3b', 'pdfa-3u', 'pdfa-4', 'pdfa-4e', 'pdfa-4f', 'pdfua-1', 'pdfua-2'
 foreach ($name in $names) { [IO.File]::WriteAllBytes((Join-Path $samples "$name.pdf"), [byte[]]@()) }
 
 function Test-Case([string] $Name, [string] $Report, [int] $ExitCode, [bool] $Passes, [string] $Known = '') {

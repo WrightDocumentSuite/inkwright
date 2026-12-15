@@ -119,8 +119,7 @@ public sealed partial class PdfDocument
     /// <param name="options">How to lay the file out.</param>
     public void Save(string path, PdfSaveOptions? options = null)
     {
-        using FileStream stream = File.Create(path);
-        Save(stream, options);
+        WriteFile(path, options, incremental: false);
     }
 
     /// <summary>Writes the document to a file.</summary>
@@ -129,8 +128,72 @@ public sealed partial class PdfDocument
     /// <param name="cancellationToken">Cancels the write.</param>
     public async Task SaveAsync(string path, PdfSaveOptions? options = null, CancellationToken cancellationToken = default)
     {
-        byte[] bytes = ToArray(options);
-        await File.WriteAllBytesAsync(path, bytes, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var output = new PendingFile(path, asynchronous: true);
+        await using (output.Stream.ConfigureAwait(false))
+            await SaveAsync(output.Stream, options, cancellationToken).ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        output.Commit();
+    }
+
+    private void WriteFile(string path, PdfSaveOptions? options, bool incremental)
+    {
+        using var output = new PendingFile(path, asynchronous: false);
+        using (output.Stream)
+        {
+            if (incremental)
+                SaveIncremental(output.Stream, options);
+            else
+                Save(output.Stream, options);
+        }
+
+        output.Commit();
+    }
+
+    // Keep the staging file on the same volume. A failed write, flush or close must leave the
+    // previous revision intact, including when input and output are the very same path.
+    private sealed class PendingFile : IDisposable
+    {
+        private readonly string _destination;
+        private readonly string _temporary;
+        private bool _committed;
+
+        internal PendingFile(string path, bool asynchronous)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            _destination = Path.GetFullPath(path);
+            _temporary = Path.Combine(Path.GetDirectoryName(_destination)!, Path.GetRandomFileName());
+            var settings = new FileStreamOptions
+            {
+                Access = FileAccess.Write,
+                Mode = FileMode.CreateNew,
+                Share = FileShare.None,
+                Options = asynchronous ? FileOptions.Asynchronous : FileOptions.None,
+            };
+            if (!OperatingSystem.IsWindows())
+                settings.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+            Stream = new FileStream(_temporary, settings);
+        }
+
+        internal FileStream Stream { get; }
+
+        internal void Commit()
+        {
+            if (File.Exists(_destination))
+                File.Replace(_temporary, _destination, null);
+            else
+                File.Move(_temporary, _destination);
+
+            _committed = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_committed)
+                File.Delete(_temporary);
+        }
     }
 
     /// <summary>Writes the document to a stream.</summary>

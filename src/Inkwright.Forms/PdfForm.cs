@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using Inkwright.Cos;
+using Inkwright.Fonts;
 
 namespace Inkwright.Forms;
 
@@ -24,6 +25,13 @@ public sealed class PdfForm : IReadOnlyCollection<PdfFormField>
 
     /// <summary>The document the form belongs to.</summary>
     public PdfDocument Document { get; }
+
+    /// <summary>
+    /// Optional font from this document for regenerated text and choice appearances. When unset,
+    /// the generator tries the field's simple font and then compatible installed fonts.
+    /// Set this again when reopening the form to reproduce a particular font choice.
+    /// </summary>
+    public PdfFont? AppearanceFont { get; set; }
 
     /// <summary>The <c>AcroForm</c> dictionary.</summary>
     public PdfDictionary Root { get; }

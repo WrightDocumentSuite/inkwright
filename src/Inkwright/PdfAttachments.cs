@@ -35,26 +35,8 @@ public sealed class PdfAttachments
     internal PdfAttachments(PdfDocument document) => _document = document;
 
     /// <summary>The names of the files currently attached.</summary>
-    public IReadOnlyList<string> Names
-    {
-        get
-        {
-            List<string> names = [];
-            if (EmbeddedFilesNameTree(create: false) is not { } tree)
-                return names;
-
-            if (tree.GetArray(PdfName.Get("Names")) is not { } entries)
-                return names;
-
-            for (int i = 0; i + 1 < entries.Count; i += 2)
-            {
-                if (entries.Get(i).AsTextString is { } name)
-                    names.Add(name);
-            }
-
-            return names;
-        }
-    }
+    public IReadOnlyList<string> Names =>
+        [.. PdfNameTree.EnumerateRaw(EmbeddedFilesNameTree(create: false)).Select(entry => entry.Key)];
 
     /// <summary>Reads an attachment back out.</summary>
     /// <param name="name">The name the file was attached under.</param>
@@ -63,19 +45,9 @@ public sealed class PdfAttachments
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
 
-        if (EmbeddedFilesNameTree(create: false)?.GetArray(PdfName.Get("Names")) is not { } entries)
-            return null;
-
-        for (int i = 0; i + 1 < entries.Count; i += 2)
-        {
-            if (!string.Equals(entries.Get(i).AsTextString, name, StringComparison.Ordinal))
-                continue;
-
-            PdfDictionary? spec = entries.Get(i + 1).AsDictionary;
-            return spec?.GetDictionary(PdfNames.EF)?.GetStream(PdfNames.F)?.Decode().ToArray();
-        }
-
-        return null;
+        PdfDictionary? files = PdfNameTree.Find(EmbeddedFilesNameTree(create: false), name)
+            .AsDictionary?.GetDictionary(PdfNames.EF);
+        return (files?.GetStream(PdfNames.F) ?? files?.GetStream(PdfNames.UF))?.Decode().ToArray();
     }
 
     /// <summary>Attaches a file.</summary>
@@ -174,7 +146,7 @@ public sealed class PdfAttachments
         // the properties that use it. Without the description a hybrid invoice fails validation on
         // the one clause its whole point depends on.
         metadata.AddExtensionSchema(FacturXSchema);
-        metadata.ApplyTo(_document);
+        metadata.MergeInto(_document);
 
         return spec;
     }
@@ -193,9 +165,9 @@ public sealed class PdfAttachments
     private static string BuildFacturXProperties(string fileName, string conformanceLevel) =>
         $"<rdf:Description rdf:about=\"\" xmlns:fx=\"{FacturXNamespace}\">\n" +
         $"      <fx:DocumentType>INVOICE</fx:DocumentType>\n" +
-        $"      <fx:DocumentFileName>{fileName}</fx:DocumentFileName>\n" +
+        $"      <fx:DocumentFileName>{System.Security.SecurityElement.Escape(fileName)}</fx:DocumentFileName>\n" +
         $"      <fx:Version>1.0</fx:Version>\n" +
-        $"      <fx:ConformanceLevel>{conformanceLevel}</fx:ConformanceLevel>\n" +
+        $"      <fx:ConformanceLevel>{System.Security.SecurityElement.Escape(conformanceLevel)}</fx:ConformanceLevel>\n" +
         "    </rdf:Description>";
 
     /// <summary>
@@ -209,15 +181,12 @@ public sealed class PdfAttachments
     {
         bool removed = false;
 
-        if (EmbeddedFilesNameTree(create: false)?.GetArray(PdfNames.Names) is { } names)
+        if (EmbeddedFilesNameTree(create: false) is { } tree)
         {
-            for (int i = names.Count - 2; i >= 0; i -= 2)
+            var entries = PdfNameTree.EnumerateRaw(tree).ToList();
+            if (entries.RemoveAll(entry => Same(entry.Value, spec)) > 0)
             {
-                if (!Same(names[i + 1], spec))
-                    continue;
-
-                names.RemoveAt(i + 1);
-                names.RemoveAt(i);
+                ReplaceEntries(tree, entries);
                 removed = true;
             }
         }
@@ -230,6 +199,7 @@ public sealed class PdfAttachments
                     continue;
 
                 associated.RemoveAt(i);
+                _document.MarkChanged(Owner(_document.Catalog[PdfNames.AF], _document.CatalogId));
                 removed = true;
             }
         }
@@ -239,10 +209,11 @@ public sealed class PdfAttachments
 
         return removed;
 
-        static bool Same(PdfValue left, PdfValue right) =>
+        bool Same(PdfValue left, PdfValue right) =>
             left.IsReference && right.IsReference
-                ? left.AsReference.Number == right.AsReference.Number
-                : ReferenceEquals(left.AsDictionary, right.AsDictionary);
+                ? left.AsReference == right.AsReference
+                : _document.Resolve(left).AsDictionary is { } file &&
+                  ReferenceEquals(file, _document.Resolve(right).AsDictionary);
     }
 
     /// <summary>
@@ -270,33 +241,53 @@ public sealed class PdfAttachments
     private void AddToNameTree(string name, PdfValue spec)
     {
         PdfDictionary tree = EmbeddedFilesNameTree(create: true)!;
-        PdfArray names = tree.GetArray(PdfNames.Names) ?? Create(tree);
-
-        // A name tree's leaf is sorted by name, and readers rely on that order.
-        int index = 0;
-        while (index + 1 < names.Count &&
-               string.CompareOrdinal(names.Get(index).AsTextString, name) < 0)
+        // A non-leaf must never carry both Kids and Names. Normalize it on the first edit.
+        if (tree.ContainsKey(PdfNames.Kids))
         {
-            index += 2;
+            ReplaceEntries(tree, PdfNameTree.EnumerateRaw(tree).Prepend((name, spec)));
+            return;
         }
+
+        if (tree.GetArray(PdfNames.Names) is not { } names)
+        {
+            ReplaceEntries(tree, [(name, spec)]);
+            return;
+        }
+
+        int index = 0;
+        while (index + 1 < names.Count && string.CompareOrdinal(names.Get(index).AsTextString, name) < 0)
+            index += 2;
 
         names.Insert(index, PdfValue.TextString(name));
         names.Insert(index + 1, spec);
-        _document.MarkChanged(_document.CatalogId);
-
-        static PdfArray Create(PdfDictionary tree)
-        {
-            var names = new PdfArray();
-            tree.Set(PdfNames.Names, PdfValue.Array(names));
-            return names;
-        }
+        _document.MarkChanged(Owner(tree[PdfNames.Names], TreeOwner()));
     }
+
+    private void ReplaceEntries(PdfDictionary tree, IEnumerable<(string Key, PdfValue Value)> entries)
+    {
+        // Preserve the original indirect file specifications shared with the AF array.
+        PdfValue names = PdfNameTree.Build(entries)[PdfNames.Names];
+        _document.Attach(names);
+        tree.Remove(PdfNames.Kids);
+        tree.Remove(PdfName.Get("Limits"));
+        tree.Set(PdfNames.Names, names);
+        _document.MarkChanged(TreeOwner());
+    }
+
+    private PdfObjectId TreeOwner()
+    {
+        PdfDictionary names = _document.Catalog.GetDictionary(PdfNames.Names)!;
+        return Owner(names[PdfNames.EmbeddedFiles], Owner(_document.Catalog[PdfNames.Names], _document.CatalogId));
+    }
+
+    private static PdfObjectId Owner(PdfValue entry, PdfObjectId parent) =>
+        entry.IsReference ? entry.AsReference : parent;
 
     private void AddToAssociatedFiles(PdfValue spec)
     {
         PdfArray associated = _document.Catalog.GetArray(PdfNames.AF) ?? CreateAssociated();
         associated.Add(spec);
-        _document.MarkChanged(_document.CatalogId);
+        _document.MarkChanged(Owner(_document.Catalog[PdfNames.AF], _document.CatalogId));
 
         PdfArray CreateAssociated()
         {
