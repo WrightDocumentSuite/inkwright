@@ -172,22 +172,24 @@ byte[] signed = PdfSigner.Sign(document, new PdfSignatureOptions
 
 ## Performance
 
-Measured on 2026-11-09 with Inkwright 0.1.4, .NET SDK 10.0.403 and runtime 10.0.14 on a shared Xeon Gold 5412U server. Full confidence intervals, exact versions and source commit are in [docs/benchmarks.md](docs/benchmarks.md).
+We measured Inkwright 0.2.0 on 15 December 2026 using .NET SDK 10.0.404 and runtime 10.0.15 on a shared 12th Gen Intel Core i3-12100F running Ubuntu 24.04.4 LTS. See [the full report](docs/benchmarks.md) for confidence margins, sample counts, assembly versions and the source commit.
 
-Primary pass; the full document also reports two complete control repeats.
+The table uses the first pass. The report includes two full control repeats.
 
-| Method | Scenario | Mean | Allocated |
+| Method | Scenario | Time | Allocated |
 | --- | --- | ---: | ---: |
-| Inkwright | Pages=200 | 160.862 ms | 106.325 MiB |
-| InkwrightCanvas | Pages=200 | 20.627 ms | 13.268 MiB |
-| PdfSharp | Pages=200 | 37.538 ms | 37.166 MiB |
-| InkwrightOpen |  | 207.969 µs | 198.875 KiB |
-| PdfPigOpen |  | 388.336 µs | 509.117 KiB |
-| InkwrightExtract |  | 103.443 ms | 175.504 MiB |
-| PdfPigExtract |  | 109.770 ms | 124.361 MiB |
-| InkwrightRewrite |  | 487.287 µs | 455.359 KiB |
+| Inkwright | Pages=200 | 179.620 ± 45.497 ms | 107.721 MiB |
+| InkwrightCanvas | Pages=200 | 14.502 ± 1.655 ms | 13.267 MiB |
+| PdfSharp | Pages=200 | 25.266 ± 0.623 ms | 37.680 MiB |
+| InkwrightOpen | 4,000 paragraphs | 125.448 ± 1.899 µs | 198.938 KiB |
+| PdfPigOpen | 4,000 paragraphs | 280.105 ± 56.686 µs | 509.109 KiB |
+| InkwrightExtract | 4,000 paragraphs | 99.253 ± 30.887 ms | 175.463 MiB |
+| PdfPigExtract | 4,000 paragraphs | 62.972 ± 13.796 ms | 124.361 MiB |
+| InkwrightRewrite | 4,000 paragraphs | 328.797 ± 51.919 µs | 455.367 KiB |
 
-Shared-host timings include background-load variation. Compare methods within this snapshot; the older i7-8700 tables describe a different environment.
+Times are means ± the reported confidence margin. Allocations cover managed memory per operation. Compare methods on the same input. The November measurements used different hardware and a different OS.
+
+Canvas and PDFsharp use pre-positioned rows. The layout engine also measures and places content.
 
 ## Documentation
 
