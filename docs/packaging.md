@@ -50,7 +50,7 @@ lock-file diff, commit it with the dependency change, and then repeat the locked
 
 The `Version` parameter is intentionally set on the release command: the same commit can be built as prerelease (`0.2.1-preview.1`) or stable without editing the project. If the parameter is omitted, the value from `Directory.Build.props` is used.
 
-These examples reproduce the `0.2.1` build against its `0.2.0` baseline.
+These examples reproduce the published `0.2.1` build against its `0.2.0` baseline.
 For the next release, set `BASELINE_VERSION=0.2.1` and choose an unused `VERSION` for all five IDs.
 Check the NuGet flat-container index immediately before publishing. Using `--skip-duplicate`
 can silently leave an older build in place.
@@ -213,6 +213,6 @@ This retains the existing `dotnet test`, TRX, filters, and coverage commands whi
 removing the unused, deprecated Microsoft.Testing.Platform.MSBuild 1.9.1 dependency.
 Do not switch to the MTP v2 package without migrating those commands together.
 
-The API baseline on `main` is 0.2.0. Advance it only after all five new packages are available.
+The API baseline on `main` is 0.2.1. Advance it only after all five new packages are available.
 
 For a just-published dependency, isolate both `NUGET_PACKAGES` and `NUGET_HTTP_CACHE_PATH`. A clean packages directory alone can still reuse an older HTTP version index and produce NU1102. Use `dotnet restore --no-http-cache` when refreshing the new release graph, then repeat locked restore; do not clear unrelated developer caches.
