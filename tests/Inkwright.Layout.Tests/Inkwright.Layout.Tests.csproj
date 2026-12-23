@@ -12,6 +12,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Inkwright.Tests\TestFont.cs" Link="TestFont.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Inkwright.Layout\Inkwright.Layout.csproj" />
   </ItemGroup>
 

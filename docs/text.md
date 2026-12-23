@@ -19,6 +19,18 @@ double width = helvetica.Measure("Hello", 24);   // 54.672 pt
 Such a document embeds nothing and weighs a couple of kilobytes — but it is not suitable for PDF/A:
 everything must be embedded there.
 
+These fonts write WinAnsi, which is Western European letters and common typographic marks. Any other
+character that you draw with them comes out as `?`. Ask before drawing, or embed a font that covers
+the text:
+
+```csharp
+bool covered = "Zażółć".EnumerateRunes().All(rune => helvetica.Supports(rune.Value));   // false
+```
+
+Text that the library sets by itself does this on its own: reports, visible signatures, stamps,
+free-text notes and redaction labels move to an installed font when Helvetica is not enough.
+[Layout](layout.md#text-the-font-does-not-cover) lists the fonts and says what happens without them.
+
 ## Embedding and Subsetting
 
 ```csharp

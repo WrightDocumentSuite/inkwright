@@ -147,18 +147,20 @@ internal static class AnnotationAppearance
                       .Stroke();
             }
 
-            PdfFont font = annotation.Document.Fonts.Helvetica;
             double padding = border + 2;
             double width = box.Width - (padding * 2);
             if (width <= 0)
                 return;
 
+            string contents = annotation.Contents ?? string.Empty;
+            PdfFont font = annotation.Document.Fonts.Fallback.ForLabel(Standard14Font.Helvetica, contents);
             double y = box.Top - padding - size;
-            foreach (string line in Wrap(annotation.Contents ?? string.Empty, font, size, width))
+            foreach (string wrapped in Wrap(contents, font, size, width))
             {
                 if (y < box.Bottom)
                     break;
 
+                string line = FontFallback.Drawable(font, wrapped);
                 double x = box.Left + padding;
                 double free = width - font.Measure(line, size);
                 x += annotation.Alignment switch { 1 => Math.Max(0, free / 2), 2 => Math.Max(0, free), _ => 0 };
@@ -400,7 +402,8 @@ internal static class AnnotationAppearance
 
         string text = Spaced(annotation.StampName);
         PdfColor color = annotation.Color ?? PdfColor.Parse("#B3261E");
-        PdfFont font = annotation.Document.Fonts.HelveticaBold;
+        PdfFont font = annotation.Document.Fonts.Fallback.ForLabel(Standard14Font.HelveticaBold, text);
+        text = FontFallback.Drawable(font, text);
 
         double border = Math.Max(1, box.Height / 18);
         double padding = border + (box.Width * 0.06);

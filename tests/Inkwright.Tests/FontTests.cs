@@ -104,6 +104,84 @@ public class FontTests
         Assert.Equal("€", FontEncoding.WinAnsi.GetText(0x80));
     }
 
+    [Theory]
+    [InlineData("WinAnsiEncoding", 1252)]
+    [InlineData("MacRomanEncoding", 10000)]
+    public void EncodingTablesAgreeWithTheCodePagesTheyDescribe(string name, int codePage)
+    {
+        FontEncoding encoding = FontEncoding.FromName(name)!;
+        Encoding reference = CodePagesEncodingProvider.Instance.GetEncoding(codePage)!;
+
+        for (int code = 0x20; code < 0x100; code++)
+        {
+            string expected = reference.GetString([(byte)code]);
+
+            // Annex D leaves out the controls, the mathematical signs of Mac OS and its apple, and
+            // gives the older currency sign where Apple later put the euro.
+            if (char.IsControl(expected[0]) || (codePage == 10000 && "≠∞≤≥∂∑∏π∫\u2126√≈∆◊€\uF8FF".Contains(expected, StringComparison.Ordinal)))
+                continue;
+
+            // The no-break space and the soft hyphen look like the plain ones and share their
+            // names; the micro sign has the name of the Greek letter.
+            expected = expected switch { "\u00A0" => " ", "\u00AD" => "-", "\u00B5" => "\u03BC", _ => expected };
+            Assert.True(expected == encoding.GetText(code), $"Code {code:X2} should be '{expected}', not '{encoding.GetText(code)}'.");
+        }
+    }
+
+    [Theory]
+    [InlineData("bar", "|")]
+    [InlineData("eth", "ð")]
+    [InlineData("fi", "\uFB01")]
+    [InlineData("fl", "\uFB02")]
+    public void KnowsTheGlyphNamesWhoseRowsAreAwkwardToParse(string glyph, string text)
+    {
+        Assert.Equal(text, FontEncoding.GlyphToText(glyph));
+        Assert.Equal(glyph, FontEncoding.PdfDoc.GetGlyphName(FontEncoding.PdfDoc.GetCode(glyph)));
+    }
+
+    [Fact]
+    public void ReadsLigaturesFromAFontThatOnlyNamesItsGlyphs()
+    {
+        byte[] file = MinimalPdf.Build(MinimalPdf.Source
+            .Replace("(Hello, world)", "(de\\001ne a\\003)", StringComparison.Ordinal)
+            .Replace("/BaseFont /Helvetica",
+                "/BaseFont /CMR10 /Encoding << /Type /Encoding /Differences [1 /fi /fl /eth] >>", StringComparison.Ordinal));
+
+        using PdfDocument document = PdfDocument.Load(file);
+        Assert.Equal("de\uFB01ne að", document.Pages[0].ExtractText().Trim());
+    }
+
+    [Theory]
+    [InlineData('|', 260)]
+    [InlineData('ð', 556)]
+    [InlineData('µ', 556)]
+    [InlineData('\u00A0', 278)]
+    public void BuiltInFontsKnowTheirLatinCharacters(char character, int width)
+    {
+        using var document = PdfDocument.Create();
+        Assert.True(document.Fonts.Helvetica.Supports(character));
+        Assert.Equal(width, document.Fonts.Helvetica.GetWidth(character));
+    }
+
+    [Fact]
+    public void BuiltInFontsSupportExactlyWhatTheyCanWrite()
+    {
+        using var document = PdfDocument.Create();
+        PdfFont font = document.Fonts.TimesRoman;
+
+        for (int code = 0x20; code < 0x10000; code++)
+        {
+            if (code == 0x7F || char.IsSurrogate((char)code))
+                continue;
+
+            bool written = code == '?' || font.Encode(((char)code).ToString())[0] != '?';
+            Assert.True(written == font.Supports(code), $"U+{code:X4} is written {written} but supported {!written}.");
+        }
+
+        Assert.False(font.Supports('\t'));
+        Assert.False(font.Supports(0x1F600));
+    }
+
     [Fact]
     public void UnderstandsGlyphNameConventions()
     {

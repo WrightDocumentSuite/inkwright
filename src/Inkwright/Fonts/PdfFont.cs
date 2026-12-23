@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using Inkwright.Cos;
@@ -82,6 +83,12 @@ public abstract class PdfFont
 /// <summary>One of the fourteen built-in fonts, written as a simple Type 1 dictionary.</summary>
 public sealed class Standard14PdfFont : PdfFont
 {
+    /// <summary>
+    /// The code of every character WinAnsi has a name for. Outside Latin-1 these are the
+    /// typographic marks between 0x80 and 0x9F and the Greek letter that shares the micro sign.
+    /// </summary>
+    private static readonly FrozenDictionary<char, int> WinAnsiCodes = ReadWinAnsiCodes();
+
     private readonly Standard14Font _metrics;
     private readonly FontEncoding _encoding;
 
@@ -137,39 +144,47 @@ public sealed class Standard14PdfFont : PdfFont
     /// <inheritdoc />
     public override bool Supports(int codePoint)
     {
-        if (codePoint > 0xFFFF)
-            return false;
-
-        if (_metrics.IsSymbolic)
-            return _metrics.GetWidthByBuiltInCode(codePoint) > 0;
-
-        return _encoding.GetCode(GlyphNameOf((char)codePoint) ?? string.Empty) >= 0;
+        return _metrics.IsSymbolic
+            ? _metrics.GetWidthByBuiltInCode(codePoint) > 0
+            : IsWinAnsi(codePoint);
     }
+
+    /// <summary>
+    /// Whether the built-in text fonts can draw a code point, for callers that have to know before
+    /// one of them is added to a document. The answer is the same for all twelve.
+    /// </summary>
+    /// <param name="codePoint">The Unicode code point.</param>
+    internal static bool IsWinAnsi(int codePoint) =>
+        codePoint is >= 0x20 and not 0x7F and <= 0xFFFF && CodeOf((char)codePoint) >= 0;
 
     private int EncodeChar(char c)
     {
         if (_metrics.IsSymbolic)
             return c < 256 ? c : '?';
 
+        int code = CodeOf(c);
+        return code >= 0 ? code : '?';
+    }
+
+    private static int CodeOf(char c)
+    {
         // WinAnsi is Latin-1 for the low range, which covers most text without a lookup.
         if (c is < (char)128 or (>= (char)0xA0 and <= (char)0xFF))
             return c;
 
-        string? glyph = GlyphNameOf(c);
-        int code = glyph is null ? -1 : _encoding.GetCode(glyph);
-        return code >= 0 ? code : '?';
+        return WinAnsiCodes.TryGetValue(c, out int code) ? code : -1;
     }
 
-    private static string? GlyphNameOf(char c)
+    private static FrozenDictionary<char, int> ReadWinAnsiCodes()
     {
-        foreach (int code in Enumerable.Range(0, 256))
+        var codes = new Dictionary<char, int>();
+        for (int code = 0; code < 256; code++)
         {
-            string? glyph = FontEncoding.WinAnsi.GetGlyphName(code);
-            if (glyph is not null && FontEncoding.GlyphToText(glyph) is { Length: 1 } text && text[0] == c)
-                return glyph;
+            if (FontEncoding.WinAnsi.GetText(code) is { Length: 1 } text)
+                codes.TryAdd(text[0], code);
         }
 
-        return null;
+        return codes.ToFrozenDictionary();
     }
 }
 

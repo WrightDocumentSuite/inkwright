@@ -25,9 +25,12 @@ if (!File.Exists(specPath))
 if (!Directory.Exists(afmDirectory))
     throw new DirectoryNotFoundException($"The Adobe AFM directory was not found at '{afmDirectory}'.");
 
+// Characters the Markdown source cannot show: blanks, the table separator, and the two ligatures,
+// which it prints as a plain "f".
 Dictionary<string, int> specialUnicode = new(StringComparer.Ordinal)
 {
     ["space"] = 0x20, ["bar"] = 0x7C, ["nbspace"] = 0xA0, ["sfthyphen"] = 0xAD,
+    ["fi"] = 0xFB01, ["fl"] = 0xFB02,
 };
 
 Directory.CreateDirectory(outputDirectory);
@@ -58,7 +61,9 @@ for (int i = 16457; i < 16600 && i < lines.Length; i++)
     if (!line.StartsWith('|'))
         continue;
 
-    string[] cells = line.Split('|');
+    // The character of "bar" is the separator itself. Left in place it shifts the row by one cell,
+    // which loses both "bar" and "eth", the other half of the same row.
+    string[] cells = line.Replace("|||bar|", "||bar|", StringComparison.Ordinal).Split('|');
     for (int half = 0; half + 6 < cells.Length; half += 6)
     {
         string ch = Clean(cells[half + 1]);
@@ -100,9 +105,8 @@ builder.AppendLine("""
 
 foreach ((string name, int std, int mac, int win, int pdf, string ch) in latin)
 {
-    int code = ch.Length > 0 ? char.ConvertToUtf32(ch, 0) : -1;
-    if (code < 0 && specialUnicode.TryGetValue(name, out int known))
-        code = known;
+    int code = specialUnicode.TryGetValue(name, out int known) ? known :
+        ch.Length > 0 ? char.ConvertToUtf32(ch, 0) : -1;
 
     builder.Append("        \"");
     builder.Append(CultureInfo.InvariantCulture,

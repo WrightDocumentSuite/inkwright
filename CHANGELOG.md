@@ -5,6 +5,26 @@ public API is pre-1.0; breaking changes are called out explicitly.
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-23
+
+### Fixed
+
+- Reports print Russian, Greek, Polish and other text outside Western European in the default fonts,
+  where it came out as `?`. Such text is set in an installed font of the same design, which is
+  embedded. Characters missing from an installed font that the style names come from other installed
+  fonts. Text the built-in fonts cover is written as before. See
+  [Text the font does not cover](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/layout.md#text-the-font-does-not-cover).
+- Visible signatures, stamps, free-text notes and redaction labels show such text as well.
+- On a machine without fonts, such as a minimal container, this text still prints as `?`. Install
+  a font package there or pass a font to the style.
+- Tabs, narrow spaces and invisible marks no longer print as `?` or as a box.
+- A long word of emoji no longer stops a report with `ArgumentException`, and a word cut at the end
+  of a line keeps every letter together with its accents.
+- `PdfFont.Supports` says yes for `|`, `ð`, `µ`, the no-break space and the soft hyphen in the
+  built-in fonts, which could always write them.
+- Text extraction no longer loses `|` and `ð` or reads the `fi` and `fl` ligatures as `f` in fonts
+  that identify their letters by glyph name only.
+
 ## 0.2.0 — 2026-12-15
 
 ### Changed

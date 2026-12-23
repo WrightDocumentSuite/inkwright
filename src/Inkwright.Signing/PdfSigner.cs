@@ -524,18 +524,19 @@ public static class PdfSigner
         byte[] content;
         using (ContentCanvas canvas = ContentCanvas.ForStream(document, resources))
         {
-            Fonts.PdfFont font = document.Fonts.Helvetica;
+            string name = options.SignerName
+                ?? options.Certificate?.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)
+                ?? "Signed";
+
+            // One font for the whole box, so the reason does not look different from the name.
+            Fonts.PdfFont font = document.Fonts.Fallback.ForLabel(Fonts.Standard14Font.Helvetica, name + options.Reason);
             double size = Math.Clamp(bounds.Height / 5, 6, 11);
 
             canvas.FillColor(PdfColor.Gray(0.96f)).Rectangle(0, 0, bounds.Width, bounds.Height).Fill();
             canvas.StrokeColor(PdfColor.Gray(0.5f)).LineWidth(0.7).Rectangle(0.35, 0.35, bounds.Width - 0.7, bounds.Height - 0.7).Stroke();
 
-            string name = options.SignerName
-                ?? options.Certificate?.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)
-                ?? "Signed";
-
             double y = bounds.Height - size - 4;
-            canvas.DrawText(name, 5, y, font, size, PdfColor.Black);
+            canvas.DrawText(Fonts.FontFallback.Drawable(font, name), 5, y, font, size, PdfColor.Black);
 
             y -= size * 1.3;
             canvas.DrawText(
@@ -545,7 +546,7 @@ public static class PdfSigner
             if (options.Reason is { } reason)
             {
                 y -= size * 1.2;
-                canvas.DrawText(reason, 5, y, font, size * 0.85, PdfColor.Gray(0.25f));
+                canvas.DrawText(Fonts.FontFallback.Drawable(font, reason), 5, y, font, size * 0.85, PdfColor.Gray(0.25f));
             }
 
             content = canvas.ToArray();

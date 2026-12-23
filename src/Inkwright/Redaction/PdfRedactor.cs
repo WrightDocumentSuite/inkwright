@@ -161,12 +161,13 @@ internal static partial class PdfRedactor
 
         if (!string.IsNullOrEmpty(spec.OverlayText))
         {
-            Fonts.PdfFont font = page.Document.Fonts.Helvetica;
-            double size = options.OverlayFontSize ?? FitFontSize(spec.Region, spec.OverlayText);
-            double textWidth = font.Measure(spec.OverlayText, size);
+            Fonts.PdfFont font = page.Document.Fonts.Fallback.ForLabel(Fonts.Standard14Font.Helvetica, spec.OverlayText);
+            string text = Fonts.FontFallback.Drawable(font, spec.OverlayText);
+            double size = options.OverlayFontSize ?? FitFontSize(spec.Region, text);
+            double textWidth = font.Measure(text, size);
             double x = spec.Region.Left + Math.Max(1, (spec.Region.Width - textWidth) / 2);
             double y = spec.Region.Bottom + Math.Max(1, (spec.Region.Height - (size * 0.72)) / 2);
-            canvas.DrawText(spec.OverlayText, x, y, font, size, options.OverlayTextColor);
+            canvas.DrawText(text, x, y, font, size, options.OverlayTextColor);
         }
 
         canvas.Restore();

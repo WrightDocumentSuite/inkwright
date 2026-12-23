@@ -72,7 +72,7 @@ public sealed class Container : LayoutElement
 /// </summary>
 public sealed class LayoutContext
 {
-    private readonly Dictionary<(string Family, bool Bold, bool Italic), PdfFont> _fonts = [];
+    private readonly Dictionary<(string Family, bool Bold, bool Italic), Face> _faces = [];
 
     internal LayoutContext(PdfDocument document, PageContext pages)
     {
@@ -125,7 +125,8 @@ public sealed class LayoutContext
 
     /// <summary>
     /// Resolves the font a style asks for, embedding a system font when the family is not one of
-    /// the built-in fourteen and falling back to Helvetica when nothing matches.
+    /// the built-in fourteen and falling back to Helvetica when nothing matches. The text the font
+    /// is for plays no part: check it with <see cref="PdfFont.Supports"/>.
     /// </summary>
     /// <param name="style">The style whose font is wanted.</param>
     public PdfFont ResolveFont(TextStyle style)
@@ -135,27 +136,55 @@ public sealed class LayoutContext
         if (style.Font is { } explicitFont)
             return explicitFont;
 
+        Face face = FaceOf(style);
+        return face.Installed ?? Document.Fonts.Standard(face.BuiltIn!);
+    }
+
+    /// <summary>
+    /// Picks the font for a run of text: the one its style asks for, or an installed one when that
+    /// one has no glyphs for the text. A font the style carries ready-made is used as it is.
+    /// </summary>
+    /// <param name="style">The style of the run.</param>
+    /// <param name="text">The text of the run.</param>
+    internal FontSelection SelectFont(TextStyle style, string text)
+    {
+        if (style.Font is { } explicitFont)
+            return new FontSelection(explicitFont, explicitFont.Ascent, [], null);
+
+        // A built-in font joins the document only once a run is drawn with it. One left unused
+        // would still have to be embedded to pass as PDF/A, and it cannot be.
+        Face face = FaceOf(style);
+        return face.Installed is { } installed
+            ? Document.Fonts.Fallback.Select(installed, text)
+            : Document.Fonts.Fallback.Select(face.BuiltIn!, text);
+    }
+
+    private Face FaceOf(TextStyle style)
+    {
         string family = style.FontFamily ?? "Helvetica";
         var key = (family, style.Bold, style.Italic);
 
-        if (_fonts.TryGetValue(key, out PdfFont? cached))
+        if (_faces.TryGetValue(key, out Face cached))
             return cached;
 
-        PdfFont resolved = Resolve(family, style.Bold, style.Italic);
-        _fonts[key] = resolved;
-        return resolved;
+        Face face = Find(family, style.Bold, style.Italic);
+        _faces[key] = face;
+        return face;
     }
 
-    private PdfFont Resolve(string family, bool bold, bool italic)
+    private Face Find(string family, bool bold, bool italic)
     {
         if (StandardName(family, bold, italic) is { } standard && Standard14Font.Find(standard) is { } metrics)
-            return Document.Fonts.Standard(metrics);
+            return new Face(metrics, null);
 
         if (Document.Fonts.EmbedSystem(family, bold, italic) is { } system)
-            return system;
+            return new Face(null, system);
 
-        return Document.Fonts.Standard(Standard14Font.Find(StandardName("Helvetica", bold, italic)!)!);
+        return new Face(Standard14Font.Find(StandardName("Helvetica", bold, italic)!), null);
     }
+
+    /// <summary>What a family resolved to: the metrics of a built-in font or an installed one.</summary>
+    private readonly record struct Face(Standard14Font? BuiltIn, PdfFont? Installed);
 
     private static string? StandardName(string family, bool bold, bool italic)
     {

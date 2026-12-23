@@ -162,9 +162,11 @@ public sealed class FontEncoding
         }
 
         // WinAnsiEncoding leaves no code unpainted: undefined positions render as a bullet, and
-        // codes 0xA0 and 0xAD are the space and hyphen in disguise (§D.2 notes 1 and 5).
+        // codes 0xA0 and 0xAD are the space and hyphen in disguise (§D.2 notes 1 and 5). MacRoman
+        // keeps its no-break space at 0xCA (note 6).
         win[0xA0] = "space";
         win[0xAD] = "hyphen";
+        mac[0xCA] = "space";
 
         foreach (ReadOnlySpan<char> line in SymbolGlyphData.Table.AsSpan().EnumerateLines())
         {

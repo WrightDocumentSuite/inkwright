@@ -82,6 +82,38 @@ operator: a page with a hundred-word paragraph contains a few operators, not six
 The font resolves by family: the built-in fourteen fonts first, then system-installed (`SystemFonts`), then
 Helvetica. Explicit `TextStyle.Font(font)` overrides everything.
 
+### Text the font does not cover
+
+The built-in fonts only have the letters of Western European languages. When a run of text has
+others, such as Russian, Greek or Polish ones, the whole run is set in an installed font of the same
+design. That font is embedded, reduced to the glyphs in use:
+
+| The style asks for | Installed fonts to choose from, in this order |
+|---|---|
+| Helvetica, Arial | Arial, Liberation Sans, Arimo, DejaVu Sans, Noto Sans |
+| Times, Times New Roman | Times New Roman, Liberation Serif, Tinos, DejaVu Serif, Noto Serif |
+| Courier, Courier New | Courier New, Liberation Mono, Cousine, DejaVu Sans Mono, Noto Sans Mono |
+
+The first font with every letter of the run is taken, or else the one with the most of them. What
+the run's font still lacks comes from other installed fonts one character at a time: Chinese
+letters, emoji, or a lone sign such as `₽` or `✓`. The same goes for characters missing from an
+installed font that the style names, like Segoe UI above. Fonts whose licence forbids embedding are
+passed over. Text the built-in fonts cover still embeds nothing.
+
+- **On a machine without fonts**, such as a minimal container, all these characters print as `?`,
+  and no exception is raised. Install fonts there: on Debian and Ubuntu `fonts-liberation`, drawn
+  like the built-in fonts, together with `fonts-dejavu-core`, which adds `₽` and other signs. Or
+  ship a font file with the application: `TextStyle.Default.Font(document.Fonts.Embed("MyFont.ttf"))`.
+- **A character that no installed font has** prints as `?`, or as an empty box if its run has moved
+  to an installed font.
+- **Line breaks can differ between machines** with different fonts. Pass a font when the output has
+  to be the same everywhere. A font passed with `TextStyle.Font(font)` is never replaced, not even
+  for a single character; `font.Supports(codePoint)` tells beforehand what it covers.
+- **Hebrew and Arabic** letters are printed from left to right and are not joined.
+
+A custom element that calls `LayoutContext.ResolveFont(style)` gets the font of the style; the call
+does not see the text.
+
 ## Tables
 
 ```csharp

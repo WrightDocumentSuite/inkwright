@@ -90,6 +90,7 @@ internal static class LatinGlyphData
         "atilde - 139 227 227 00E3\n" +
         "b 98 98 98 98 0062\n" +
         "backslash 92 92 92 92 005C\n" +
+        "bar 124 124 124 124 007C\n" +
         "braceleft 123 123 123 123 007B\n" +
         "braceright 125 125 125 125 007D\n" +
         "bracketleft 91 91 91 91 005B\n" +
@@ -126,12 +127,13 @@ internal static class LatinGlyphData
         "emdash 208 209 151 132 2014\n" +
         "endash 177 208 150 133 2013\n" +
         "equal 61 61 61 61 003D\n" +
+        "eth - - 240 240 00F0\n" +
         "exclam 33 33 33 33 0021\n" +
         "exclamdown 161 193 161 161 00A1\n" +
         "f 102 102 102 102 0066\n" +
-        "fi 174 222 - 147 0066\n" +
+        "fi 174 222 - 147 FB01\n" +
         "five 53 53 53 53 0035\n" +
-        "fl 175 223 - 148 0066\n" +
+        "fl 175 223 - 148 FB02\n" +
         "florin 166 196 131 134 0192\n" +
         "four 52 52 52 52 0034\n" +
         "fraction 164 218 - 135 2044\n" +

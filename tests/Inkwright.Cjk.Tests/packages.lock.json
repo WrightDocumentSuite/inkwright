@@ -119,7 +119,7 @@
       "inkwright.cjk": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.2.0, )"
+          "Inkwright": "[0.2.1, )"
         }
       },
       "System.Security.Cryptography.Pkcs": {

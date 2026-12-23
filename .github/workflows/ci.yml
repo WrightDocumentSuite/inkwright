@@ -56,6 +56,10 @@ jobs:
       - name: Build
         run: dotnet build Inkwright.slnx --configuration Release --no-restore -p:ContinuousIntegrationBuild=true
 
+      - name: Install a font for the tests that need a real one
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends fonts-dejavu-core
+
       - name: Test public suite
         run: dotnet test Inkwright.slnx --configuration Release --no-build --no-restore
 

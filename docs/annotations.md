@@ -310,6 +310,8 @@ An embedded file travels in both formats: as a stream in FDF, as a `<data>` elem
 
 The specification allows a reader to draw a comment its own way, and each draws differently—some not at all. So the library writes an appearance stream up front: note icon, highlight fill, underline, squiggle, frame, ink strokes, stamp, attachment paperclip, `FreeText` with wrapping to the frame width.
 
+Stamps, free-text notes and redaction labels are set in Helvetica. If it lacks a character of the text, the whole text is set in an installed font that has it, and that font is embedded; on a machine without fonts the character prints as `?`. See [layout.md](layout.md#text-the-font-does-not-cover) for the fonts.
+
 Highlight is drawn in `/Multiply` mode; otherwise the fill would cover the very words being highlighted. `/CA` transparency is baked into the stream via `ExtGState`, because when appearance is present the reader ignores the dictionary value.
 
 The form `BBox` is set in page coordinates and `/Matrix` stays identity: then the §12.5.5 transform degenerates to identity and the drawing lands exactly where geometry points.

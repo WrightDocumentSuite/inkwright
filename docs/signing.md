@@ -229,7 +229,7 @@ var options = new PdfSignatureOptions
 };
 ```
 
-The library draws a frame, the name from the certificate, time, and reason. For a custom look, build an XObject via `ContentCanvas.ForStream` and place it in the widget's `/AP`.
+The library draws a frame, the name from the certificate, time, and reason. A name or reason that Helvetica cannot write, such as a Russian one, is set in an installed font, which the signature revision then embeds; on a machine without fonts it prints as `?` (see [layout.md](layout.md#text-the-font-does-not-cover)). For a custom look, build an XObject via `ContentCanvas.ForStream` and place it in the widget's `/AP`.
 
 ## Signature Timestamp
 

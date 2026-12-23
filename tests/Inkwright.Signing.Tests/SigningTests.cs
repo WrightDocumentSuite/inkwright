@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using Inkwright.Cos;
 using Inkwright.Forms;
 using Inkwright.Layout;
+using Inkwright.Tests;
 using Xunit;
 
 namespace Inkwright.Signing.Tests;
@@ -111,6 +112,71 @@ public class SigningTests
         string drawing = System.Text.Encoding.ASCII.GetString(appearance.DecodedSpan());
         Assert.Contains("(Visible Signer) Tj", drawing, StringComparison.Ordinal);
         Assert.Contains("(Checked) Tj", drawing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AVisibleSignatureShowsTheSignerInTheirOwnAlphabet()
+    {
+        using X509Certificate2 certificate = CreateCertificate("CN=Иван Петров");
+        using TestFont fonts = new TestFont().Install("Arial", "Иван Петров Согласовано 0123456789 -:+№");
+        byte[] unsigned = BuildDocument();
+        using PdfDocument document = PdfDocument.Load(unsigned);
+        fonts.AttachTo(document);
+
+        byte[] signed = PdfSigner.Sign(document, new PdfSignatureOptions
+        {
+            Certificate = certificate,
+            Appearance = PdfRectangle.FromSize(60, 60, 220, 70),
+            Reason = "Согласовано № 5",
+        });
+
+        AssertBoxReads(signed, "Иван Петров", "Согласовано № 5");
+        Assert.True(signed.AsSpan(0, unsigned.Length).SequenceEqual(unsigned));
+    }
+
+    [Fact]
+    public async Task AsyncSigningShowsTheSignerInTheirOwnAlphabetToo()
+    {
+        string? fontPath = Fonts.SystemFonts.Find("Arial") ?? Fonts.SystemFonts.Find("DejaVu Sans");
+        Assert.SkipWhen(
+            fontPath is null || Fonts.TrueTypeFont.Load(fontPath).GetGlyph('Я') == 0,
+            "No installed font has Cyrillic.");
+
+        using X509Certificate2 certificate = CreateCertificate("CN=Иван Петров");
+        using PdfDocument document = PdfDocument.Load(BuildDocument());
+
+        byte[] signed = await PdfSigner.SignAsync(
+            document,
+            new PdfSignatureOptions
+            {
+                Certificate = certificate,
+                Appearance = PdfRectangle.FromSize(60, 60, 220, 70),
+                Reason = "Согласовано",
+            },
+            TestContext.Current.CancellationToken);
+
+        AssertBoxReads(signed, "Иван Петров", "Согласовано");
+    }
+
+    private static void AssertBoxReads(byte[] signed, string name, string reason)
+    {
+        using PdfDocument document = PdfDocument.Load(signed);
+        PdfSignatureInfo signature = Assert.Single(PdfSignatureVerifier.Verify(document, signed));
+        Assert.True(signature.IsValid, signature.Problem);
+        Assert.True(signature.CoversWholeDocument);
+
+        // Drawn as a page of its own, the box can be read like any other text.
+        PdfPage page = document.Pages[0];
+        PdfArray annotations = page.Dictionary.GetArray(PdfName.Get("Annots"))!;
+        PdfStream appearance = annotations.GetDictionary(annotations.Count - 1)!
+            .GetDictionary(PdfName.Get("AP"))!.GetStream(PdfName.Get("N"))!;
+        page.SetContent(appearance.Decode().ToArray());
+        page.Dictionary.Set(PdfName.Get("Resources"), appearance.Dictionary.Get(PdfName.Get("Resources")));
+
+        string[] lines = page.ExtractText().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.Equal(name, lines[0].Trim());
+        Assert.Equal(reason, lines[2].Trim());
     }
 
     [Fact]

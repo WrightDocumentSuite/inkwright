@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Inkwright.Content;
 using Inkwright.Fonts;
@@ -136,13 +137,13 @@ public sealed class TextElement : LayoutElement
         double baseline = top + line.Ascent;
         IReadOnlyList<Fragment> fragments = line.Fragments;
 
-        // One text object per line, with runs of the same style joined into a single showing
-        // operator. Emitting a whole text object per word triples the size of a page and makes
-        // reading it back measurably slower.
+        // One text object per line, with runs of the same style and font joined into a single
+        // showing operator. Emitting a whole text object per word triples the size of a page and
+        // makes reading it back measurably slower.
         ContentCanvas content = canvas.Content;
         content.BeginText();
 
-        TextStyle? active = null;
+        Fragment active = default;
         List<(Fragment Fragment, double X)>? decorations = null;
         int index = 0;
 
@@ -153,7 +154,7 @@ public sealed class TextElement : LayoutElement
             double runWidth = first.Width + (first.IsGap ? extraPerGap : 0);
             int end = index + 1;
 
-            while (extraPerGap == 0 && end < fragments.Count && fragments[end].Style == first.Style)
+            while (extraPerGap == 0 && end < fragments.Count && fragments[end].LooksLike(first))
             {
                 runWidth += fragments[end].Width;
                 end++;
@@ -163,12 +164,12 @@ public sealed class TextElement : LayoutElement
 
             if (text.Length > 0)
             {
-                if (active != first.Style)
+                if (!first.LooksLike(active))
                 {
                     content.FillColor(first.Style.Color);
                     content.Font(first.Font, first.Style.Size);
                     content.CharSpacing(first.Style.LetterSpacing);
-                    active = first.Style;
+                    active = first;
                 }
 
                 content.TextMatrix(new PdfMatrix(1, 0, 0, -1, runStart, baseline));
@@ -321,7 +322,7 @@ public sealed class TextElement : LayoutElement
 
             if (width > maxWidth && !token.IsGap)
             {
-                foreach (Fragment piece in SplitLongWord(token, maxWidth, context))
+                foreach (Fragment piece in SplitLongWord(token, maxWidth))
                 {
                     if (currentWidth + piece.Width > maxWidth + 0.01 && current.Count > 0)
                         Commit(last: false);
@@ -333,7 +334,11 @@ public sealed class TextElement : LayoutElement
                 continue;
             }
 
-            current.Add(new Fragment(token.Text, token.Font, token.Style, width, token.IsGap));
+            if (token.Pieces is { } pieces)
+                current.AddRange(pieces);
+            else
+                current.Add(token.Whole);
+
             currentWidth += width;
             if (token.IsGap)
                 gaps++;
@@ -343,29 +348,32 @@ public sealed class TextElement : LayoutElement
         return lines;
     }
 
-    private static IEnumerable<Fragment> SplitLongWord(Token token, double maxWidth, LayoutContext context)
+    private static IEnumerable<Fragment> SplitLongWord(Token token, double maxWidth)
     {
-        var piece = new StringBuilder();
-        double width = 0;
-
-        foreach (char c in token.Text)
+        foreach (Fragment part in token.Pieces ?? [token.Whole])
         {
-            double advance = Measure(c.ToString(), token.Font, token.Style);
-            if (width + advance > maxWidth && piece.Length > 0)
+            int start = 0;
+            double width = 0;
+
+            for (int index = 0; index < part.Text.Length;)
             {
-                yield return new Fragment(piece.ToString(), token.Font, token.Style, width, false);
-                piece.Clear();
-                width = 0;
+                // A letter keeps its marks, and a surrogate pair is one letter.
+                int length = StringInfo.GetNextTextElementLength(part.Text.AsSpan(index));
+                double advance = Measure(part.Text.Substring(index, length), part.Font, part.Style);
+                if (width + advance > maxWidth && index > start)
+                {
+                    yield return part with { Text = part.Text[start..index], Width = width };
+                    start = index;
+                    width = 0;
+                }
+
+                index += length;
+                width += advance;
             }
 
-            piece.Append(c);
-            width += advance;
+            if (start < part.Text.Length)
+                yield return part with { Text = part.Text[start..], Width = width };
         }
-
-        _ = context;
-
-        if (piece.Length > 0)
-            yield return new Fragment(piece.ToString(), token.Font, token.Style, width, false);
     }
 
     private IEnumerable<Token> Tokenize(LayoutContext context)
@@ -373,8 +381,8 @@ public sealed class TextElement : LayoutElement
         foreach (Run run in _runs)
         {
             TextStyle style = Combine(BaseStyle, run.Style);
-            PdfFont font = context.ResolveFont(style);
             string text = run.Text ?? run.Resolve!(context.Pages);
+            FontSelection font = context.SelectFont(style, text);
 
             int index = 0;
             while (index < text.Length)
@@ -400,8 +408,7 @@ public sealed class TextElement : LayoutElement
                     while (index < text.Length && char.IsWhiteSpace(text[index]) && text[index] != '\n')
                         index++;
 
-                    string gap = text[start..index];
-                    yield return new Token(gap, font, style, Measure(gap, font, style), IsGap: true, IsLineBreak: false);
+                    yield return Shape(text[start..index], font, style, isGap: true);
                     continue;
                 }
 
@@ -413,31 +420,82 @@ public sealed class TextElement : LayoutElement
                 if (index < text.Length && IsBreakAfter(text[index]))
                     index++;
 
-                string word = text[wordStart..index];
-                yield return new Token(word, font, style, Measure(word, font, style), IsGap: false, IsLineBreak: false);
+                yield return Shape(text[wordStart..index], font, style, isGap: false);
             }
         }
     }
+
+    /// <summary>Measures a word or a gap, cutting the word up when no single font has all of it.</summary>
+    private static Token Shape(string text, FontSelection font, TextStyle style, bool isGap)
+    {
+        if (font.Fallback is null)
+            return Token.Of(Piece(text, font.Font, font, style, isGap));
+
+        if (isGap)
+            return Token.Of(Piece(FontFallback.Drawable(font.Font, text), font.Font, font, style, isGap));
+
+        List<(PdfFont Font, string Text)> parts = font.Fallback.Split(font, text);
+        if (parts.Count == 1)
+            return Token.Of(Piece(parts[0].Text, parts[0].Font, font, style, isGap));
+
+        var pieces = new Fragment[parts.Count];
+        for (int i = 0; i < pieces.Length; i++)
+            pieces[i] = Piece(parts[i].Text, parts[i].Font, font, style, isGap);
+
+        return Token.Of(pieces, style);
+    }
+
+    private static Fragment Piece(string text, PdfFont drawn, FontSelection font, TextStyle style, bool isGap) =>
+        new(text, drawn, font.Ascent, style, Measure(text, drawn, style), isGap);
 
     private static bool IsBreakAfter(char c) =>
         c is '-' or '\u2013' or '\u2014' or '/' ||
         c is >= '\u4E00' and <= '\u9FFF' ||
         c is >= '\u3040' and <= '\u30FF';
 
-    private static double Measure(string text, PdfFont font, TextStyle style) =>
-        font.Measure(text, style.Size) + (style.LetterSpacing * text.Length);
+    private static double Measure(string text, PdfFont font, TextStyle style)
+    {
+        double width = font.Measure(text, style.Size);
+        if (style.LetterSpacing == 0)
+            return width;
+
+        // The spacing follows every code shown, and an embedded font shows a surrogate pair as one.
+        int codes = font is EmbeddedTrueTypeFont ? text.Length - text.Count(char.IsLowSurrogate) : text.Length;
+        return width + (style.LetterSpacing * codes);
+    }
 
     private static TextStyle Combine(TextStyle baseStyle, TextStyle? style) => style ?? baseStyle;
 
     private readonly record struct Run(string? Text, Func<PageContext, string>? Resolve, TextStyle? Style);
 
+    /// <summary>
+    /// A word, a gap or a line break. A word that needs several fonts carries its pieces, which
+    /// travel together: a change of font is no place to break a line.
+    /// </summary>
     private readonly record struct Token(
-        string Text, PdfFont Font, TextStyle Style, double Width, bool IsGap, bool IsLineBreak)
+        Fragment Whole, IReadOnlyList<Fragment>? Pieces, TextStyle Style, double Width, bool IsLineBreak)
     {
-        internal static Token LineBreak(TextStyle style) => new(string.Empty, null!, style, 0, false, true);
+        internal bool IsGap => Whole.IsGap;
+
+        internal static Token LineBreak(TextStyle style) => new(default, null, style, 0, true);
+
+        internal static Token Of(Fragment whole) => new(whole, null, whole.Style, whole.Width, false);
+
+        internal static Token Of(Fragment[] pieces, TextStyle style) =>
+            new(default, pieces, style, pieces.Sum(piece => piece.Width), false);
     }
 
-    private readonly record struct Fragment(string Text, PdfFont Font, TextStyle Style, double Width, bool IsGap);
+    /// <param name="Text">The characters to show.</param>
+    /// <param name="Font">The font to show them with.</param>
+    /// <param name="Ascent">The ascent of the font the style asked for, which places the line.</param>
+    /// <param name="Style">The style of the run.</param>
+    /// <param name="Width">The width in points.</param>
+    /// <param name="IsGap">Whether this is the space between words.</param>
+    private readonly record struct Fragment(
+        string Text, PdfFont Font, int Ascent, TextStyle Style, double Width, bool IsGap)
+    {
+        internal bool LooksLike(Fragment other) => ReferenceEquals(Font, other.Font) && Style == other.Style;
+    }
 
     private sealed record Line(IReadOnlyList<Fragment> Fragments, double Width, double Height, double Ascent, int GapCount, bool IsLast)
     {
@@ -451,7 +509,7 @@ public sealed class TextElement : LayoutElement
             foreach (Fragment fragment in fragments)
             {
                 height = Math.Max(height, fragment.Style.LineSpacing);
-                ascent = Math.Max(ascent, fragment.Font.Ascent * fragment.Style.Size / 1000);
+                ascent = Math.Max(ascent, fragment.Ascent * fragment.Style.Size / 1000);
             }
 
             // Centre the text block inside the line box so leading is shared above and below.

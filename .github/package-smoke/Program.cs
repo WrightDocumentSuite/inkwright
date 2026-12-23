@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Inkwright;
 using Inkwright.Cjk;
+using Inkwright.Fonts;
 using Inkwright.Forms;
 using Inkwright.Layout;
 using Inkwright.Signing;
@@ -50,8 +51,17 @@ if (document.Pages.Count != 1 ||
     throw new InvalidOperationException("The package smoke test produced an invalid document.");
 }
 
+// The built-in fonts have no Cyrillic: a report takes it from an installed font, and only a machine
+// without fonts prints question marks.
+bool fontInstalled = new[] { "Arial", "Liberation Sans", "DejaVu Sans" }.Any(family => SystemFonts.Find(family) is not null);
+using PdfDocument national = PdfDocument.Load(
+    Report.Create().Page(page => page.Content().Text("Привет, мир")).ToArray());
+string printed = national.Pages[0].ExtractText().Trim();
+if (printed != (fontInstalled ? "Привет, мир" : "??????, ???"))
+    throw new InvalidOperationException($"The report printed '{printed}'; font installed: {fontInstalled}.");
+
 Console.WriteLine(
-    $"pages={document.Pages.Count};sha256={sha256Supported};signed={signature.IsValid};bytes={signedBytes.Length}");
+    $"pages={document.Pages.Count};sha256={sha256Supported};signed={signature.IsValid};bytes={signedBytes.Length};cyrillic={fontInstalled}");
 
 [PdfForm]
 internal partial record SmokeForm([property: PdfField("value")] string Value);

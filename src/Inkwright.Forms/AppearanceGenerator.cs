@@ -260,10 +260,8 @@ internal sealed class AppearanceGenerator(PdfForm form)
                 return font;
         }
 
-        string[] families = ["Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans", "SimSun",
-            "Microsoft YaHei", "Noto Sans CJK SC", "Yu Gothic", "Malgun Gothic"];
         HashSet<string> tried = new(StringComparer.Ordinal);
-        foreach (string family in families)
+        foreach (string family in FontFallback.AnyScript)
         {
             if (SystemFonts.Find(family) is not { } path || !tried.Add(path))
                 continue;

@@ -7,7 +7,9 @@ namespace Inkwright.Fonts;
 public sealed class PdfFontCollection
 {
     private readonly PdfDocument _document;
+    private readonly Dictionary<Standard14Font, PdfFont> _standard = [];
     private readonly Dictionary<string, PdfFont> _byKey = new(StringComparer.Ordinal);
+    private FontFallback? _fallback;
 
     internal PdfFontCollection(PdfDocument document) => _document = document;
 
@@ -29,12 +31,11 @@ public sealed class PdfFontCollection
     {
         ArgumentNullException.ThrowIfNull(font);
 
-        string key = "std:" + font.Name;
-        if (_byKey.TryGetValue(key, out PdfFont? existing))
+        if (_standard.TryGetValue(font, out PdfFont? existing))
             return existing;
 
         var created = new Standard14PdfFont(_document, font);
-        _byKey[key] = created;
+        _standard[font] = created;
         return created;
     }
 
@@ -55,12 +56,23 @@ public sealed class PdfFontCollection
     public PdfFont Embed(string path, bool subset = true)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
+        return EmbedFile(path, null, subset);
+    }
 
+    /// <summary>
+    /// Embeds a font file that may have been read already. The font is remembered under its path,
+    /// so asking for the same file by family name later gives the same font back.
+    /// </summary>
+    /// <param name="path">The font file.</param>
+    /// <param name="program">What the file holds, or <see langword="null"/> to read it now.</param>
+    /// <param name="subset">Whether to ship only the glyphs the document uses.</param>
+    internal PdfFont EmbedFile(string path, TrueTypeFont? program, bool subset = true)
+    {
         string key = "file:" + Path.GetFullPath(path) + (subset ? ":subset" : string.Empty);
         if (_byKey.TryGetValue(key, out PdfFont? existing))
             return existing;
 
-        var created = new EmbeddedTrueTypeFont(_document, TrueTypeFont.Load(path), subset);
+        var created = new EmbeddedTrueTypeFont(_document, program ?? TrueTypeFont.Load(path), subset);
         _byKey[key] = created;
         return created;
     }
@@ -101,5 +113,12 @@ public sealed class PdfFontCollection
     {
         string? path = SystemFonts.Find(family, bold, italic);
         return path is null ? null : Embed(path);
+    }
+
+    /// <summary>Finds installed fonts for text the requested one has no glyphs for.</summary>
+    internal FontFallback Fallback
+    {
+        get => _fallback ??= new FontFallback(this, SystemFonts.Find);
+        set => _fallback = value;
     }
 }

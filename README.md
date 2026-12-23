@@ -26,7 +26,8 @@ that only the people who need them pay for.
   breaks, and a `LayoutException` carrying the element tree instead of silently clipping.
 - **Text**: built-in metrics for the fourteen standard fonts, TrueType/OpenType embedding with
   subsetting and `Identity-H`, letter extraction with coordinates. Checked against PdfPig on real
-  files: mean similarity ≥ 0.90.
+  files: mean similarity ≥ 0.90. Reports, signature boxes, stamps, notes and redaction labels find
+  an installed font by themselves for text the standard ones cannot write, such as Russian or Greek.
 - **PDF → Markdown**: Tagged PDF becomes CommonMark/GFM headings, paragraphs, lists, links and
   tables; raster `Figure` elements come out as deduplicated PNG sidecars. Untagged layout inference
   for columns, headings, lists, and tables is opt-in; every loss of semantics lands in diagnostics.
