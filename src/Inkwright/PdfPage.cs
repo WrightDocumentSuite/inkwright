@@ -313,6 +313,8 @@ public sealed class PdfPage
 
     /// <summary>
     /// Finds every occurrence of a phrase on the page and physically redacts the underlying glyphs.
+    /// Text the page does not show counts too, such as the recognised text under a scan, so this can
+    /// remove more than <see cref="FindText(string, StringComparison)"/> finds.
     /// </summary>
     /// <param name="phrase">The text to find and remove.</param>
     /// <param name="options">Visual overlay and removal settings.</param>
@@ -323,11 +325,7 @@ public sealed class PdfPage
         StringComparison comparison = StringComparison.OrdinalIgnoreCase)
     {
         ArgumentException.ThrowIfNullOrEmpty(phrase);
-        IReadOnlyList<Text.PdfTextMatch> matches = FindText(phrase, comparison);
-        if (matches.Count == 0)
-            return default;
-
-        return Redact(matches.SelectMany(m => m.Areas), options);
+        return Redaction.PdfRedactor.RedactText(this, phrase, options, comparison);
     }
 
     /// <summary>

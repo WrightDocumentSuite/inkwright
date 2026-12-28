@@ -139,6 +139,10 @@ form.Flatten();
 
 Each field’s appearance is stamped into page content, annotations are removed, and `AcroForm` disappears from the catalog. Display is preserved down to the pixel because the same XObject the viewer showed is drawn; this cannot be undone—that is the point.
 
+A check box or radio button is drawn in the state named by `/AS`. Many forms describe only the ticked
+look, so a state without a drawing leaves the box empty. When `/AS` is missing, the value of the field
+decides.
+
 ## Typed mapping
 
 ```csharp

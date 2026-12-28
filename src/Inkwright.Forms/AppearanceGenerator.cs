@@ -42,11 +42,11 @@ internal sealed class AppearanceGenerator(PdfForm form)
         if (page.Dictionary.GetArray(PdfName.Get("Annots")) is not { Count: > 0 } annotations)
             return;
 
-        HashSet<PdfDictionary> widgets = [];
+        Dictionary<PdfDictionary, PdfFormField> widgets = [];
         foreach (PdfFormField field in fields)
         {
             foreach (PdfDictionary widget in field.Widgets)
-                widgets.Add(widget);
+                widgets.TryAdd(widget, field);
         }
 
         var keep = new PdfArray();
@@ -60,13 +60,13 @@ internal sealed class AppearanceGenerator(PdfForm form)
 
             if (annotation is null ||
                 annotation.GetName(PdfName.Get("Subtype"))?.Value != "Widget" ||
-                !widgets.Contains(annotation))
+                !widgets.TryGetValue(annotation, out PdfFormField? field))
             {
                 keep.Add(entry);
                 continue;
             }
 
-            if (Stamp(canvas, annotation))
+            if (Stamp(canvas, field, annotation))
                 drewAnything = true;
         }
 
@@ -81,9 +81,9 @@ internal sealed class AppearanceGenerator(PdfForm form)
         page.MarkChanged();
     }
 
-    private bool Stamp(ContentCanvas canvas, PdfDictionary annotation)
+    private bool Stamp(ContentCanvas canvas, PdfFormField field, PdfDictionary annotation)
     {
-        if (FindAppearance(annotation) is not { } appearance)
+        if (FindAppearance(field, annotation) is not { } appearance)
             return false;
 
         PdfRectangle rect = PdfRectangle.FromArray(annotation.GetArray(PdfName.Get("Rect")));
@@ -112,7 +112,11 @@ internal sealed class AppearanceGenerator(PdfForm form)
         return true;
     }
 
-    private static PdfStream? FindAppearance(PdfDictionary annotation)
+    /// <summary>
+    /// The drawing of the state a widget is in. A state without a drawing shows nothing: many forms
+    /// describe only the ticked look of a box, and an unticked one then has nothing to draw.
+    /// </summary>
+    private static PdfStream? FindAppearance(PdfFormField field, PdfDictionary annotation)
     {
         PdfValue normal = annotation.GetDictionary(PdfName.Get("AP"))?.Get(PdfName.Get("N")) ?? PdfValue.Null;
 
@@ -122,8 +126,17 @@ internal sealed class AppearanceGenerator(PdfForm form)
         if (normal.AsDictionary is not { } states)
             return null;
 
-        PdfName state = annotation.GetName(PdfName.Get("AS")) ?? PdfName.Get("Off");
-        return states.GetStream(state) ?? (states.Count > 0 ? states.GetStream(states.Keys[0]) : null);
+        PdfName? state = annotation.GetName(PdfName.Get("AS"));
+        if (state is null)
+        {
+            // Files without the required AS exist. A box then goes by the value of its field, and
+            // anything that has no states to choose from shows the one drawing it brings.
+            state = field.Type is PdfFieldType.CheckBox or PdfFieldType.RadioButton
+                ? field.Inherited(PdfName.Get("V")).AsName
+                : states.Count == 1 ? states.Keys[0] : null;
+        }
+
+        return state is null ? null : states.GetStream(state);
     }
 
     private void BuildTextAppearance(PdfFormField field, PdfDictionary widget, string text)

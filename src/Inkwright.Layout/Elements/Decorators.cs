@@ -32,6 +32,8 @@ public abstract class SingleChildElement : LayoutElement
 
     /// <inheritdoc />
     public override bool HasMoreContent => Content.HasMoreContent;
+
+    internal override bool CutsAtOwnHeight(double available) => Content.CutsAtOwnHeight(available);
 }
 
 /// <summary>
@@ -133,6 +135,8 @@ public sealed class PaddingElement : SingleChildElement
 
         Content.Draw(inner, context);
     }
+
+    internal override bool CutsAtOwnHeight(double available) => Content.CutsAtOwnHeight(available - Padding.Vertical);
 }
 
 /// <summary>Paints a solid background behind its child.</summary>
@@ -285,9 +289,13 @@ public sealed class AlignElement : SingleChildElement
             _ => 0,
         };
 
-        LayoutSize inner = Horizontal == HorizontalPlacement.Stretch
+        // The child gets the size it was measured to take and no more height than that: in a narrower
+        // box, whatever it had left for the next page could decide to start here after all. A child
+        // with nothing left has no width to give, and without one its text would be broken again
+        // letter by letter and look unfinished, so it is offered the whole space.
+        LayoutSize inner = Horizontal == HorizontalPlacement.Stretch || plan.Kind == SpacePlanKind.Empty
             ? available
-            : new LayoutSize(Math.Min(plan.Width, available.Width), available.Height);
+            : new LayoutSize(Math.Min(plan.Width, available.Width), Math.Min(plan.Height, available.Height));
 
         if (context.Canvas is { } canvas && (dx != 0 || dy != 0))
         {
@@ -344,6 +352,10 @@ public sealed class ConstrainedElement : SingleChildElement
 
     /// <inheritdoc />
     public override void Draw(LayoutSize available, LayoutContext context) => Content.Draw(Constrain(available), context);
+
+    internal override bool CutsAtOwnHeight(double available) =>
+        (Height ?? MaxHeight) is { } limit && limit <= available + 0.01
+        || Content.CutsAtOwnHeight(available);
 
     private LayoutSize Constrain(LayoutSize available)
     {

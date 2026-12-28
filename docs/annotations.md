@@ -325,7 +325,9 @@ foreach (PdfTextMatch match in page.FindText("total"))
     Console.WriteLine($"{match.Text} {match.Bounds}");
 ```
 
-`FindText` works on glyphs, not a flat string: the result is rectangles on the page, one per line the match crossed. Spaces between words are inferred from glyph spacing, because content streams usually do not draw a space character.
+`FindText` works on glyphs, not a flat string: the result is rectangles on the page, one per line the match crossed. Spaces between words are inferred from glyph spacing, because content streams usually do not draw a space character. The gaps are measured along the baseline, so text set at an angle is found like any other; its rectangles are the upright boxes around it.
+
+`FindText` sees what the page shows. The invisible recognised text under a scan is not among its results; `RedactText` does look there, see [Physical Redaction](reading.md#physical-redaction).
 
 ## Comments and PDF/A
 

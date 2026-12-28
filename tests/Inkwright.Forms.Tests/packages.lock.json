@@ -137,7 +137,7 @@
       "inkwright.forms": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.2.1, )"
+          "Inkwright": "[0.2.2, )"
         }
       },
       "inkwright.forms.generator": {
@@ -146,7 +146,7 @@
       "inkwright.layout": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.2.1, )"
+          "Inkwright": "[0.2.2, )"
         }
       },
       "Microsoft.CodeAnalysis.Analyzers": {

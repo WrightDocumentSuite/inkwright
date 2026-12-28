@@ -35,6 +35,13 @@ public abstract class LayoutElement
 
     /// <summary>Whether the element still has content that has not been drawn.</summary>
     public virtual bool HasMoreContent => false;
+
+    /// <summary>
+    /// Whether the element ends at a height of its own before the space on offer does. A table cuts
+    /// what does not fit into such a cell; anything else a cell has left goes to the next page.
+    /// </summary>
+    /// <param name="available">The height on offer.</param>
+    internal virtual bool CutsAtOwnHeight(double available) => false;
 }
 
 /// <summary>
@@ -64,6 +71,8 @@ public sealed class Container : LayoutElement
 
     /// <inheritdoc />
     public override void Draw(LayoutSize available, LayoutContext context) => _child?.Draw(available, context);
+
+    internal override bool CutsAtOwnHeight(double available) => _child?.CutsAtOwnHeight(available) ?? false;
 }
 
 /// <summary>
@@ -240,6 +249,12 @@ public sealed class PageContext
     /// break at the very top of a page does nothing instead of leaving a blank sheet behind.
     /// </summary>
     public bool ContentStartedOnPage { get; internal set; }
+
+    /// <summary>
+    /// The height a fresh page offers its content. An element inside padding or a fixed height gets
+    /// less, so what fits here may still not fit there.
+    /// </summary>
+    internal double ContentHeight { get; set; }
 
     internal void Reset()
     {

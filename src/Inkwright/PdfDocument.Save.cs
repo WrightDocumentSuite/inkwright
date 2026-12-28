@@ -75,7 +75,7 @@ public sealed partial class PdfDocument
         if (numbers.Length > 0)
             writer.ReserveThrough(numbers[^1]);
 
-        StandardSecurityHandler? handler = ApplyEncryption(options, writer);
+        StandardSecurityHandler? handler = ApplyEncryption(options, writer, out PdfValue encrypt);
         security = handler;
 
         HashSet<int>? reachable = options.RemoveUnusedObjects ? ComputeReachable() : null;
@@ -111,7 +111,7 @@ public sealed partial class PdfDocument
                 writer.WriteObject(id, value);
         }
 
-        writer.Finish(BuildTrailer(options.AddIntegrityCode && options.Encryption is not null));
+        writer.Finish(BuildTrailer(encrypt, options.AddIntegrityCode && options.Encryption is not null));
     }
 
     /// <summary>Writes the document to a file.</summary>
@@ -359,13 +359,17 @@ public sealed partial class PdfDocument
         return true;
     }
 
-    private StandardSecurityHandler? ApplyEncryption(PdfSaveOptions options, PdfWriter writer)
+    /// <summary>
+    /// Sets up the encryption the options ask for and writes its dictionary. How a copy is encrypted
+    /// says nothing about the document it was made from, so the reference goes back to the caller
+    /// and the document's own trailer keeps describing the source file, which is what an
+    /// incremental save or a signature made afterwards appends to.
+    /// </summary>
+    private StandardSecurityHandler? ApplyEncryption(PdfSaveOptions options, PdfWriter writer, out PdfValue reference)
     {
+        reference = PdfValue.Null;
         if (options.Encryption is not { } settings)
-        {
-            Trailer.Remove(PdfNames.Encrypt);
             return null;
-        }
 
         PdfDictionary encrypt;
         StandardSecurityHandler handler;
@@ -403,7 +407,7 @@ public sealed partial class PdfDocument
             PrepareIntegrity(encrypt);
 
         PdfObjectId id = AddObject(PdfValue.Dictionary(encrypt));
-        Trailer.Set(PdfNames.Encrypt, PdfValue.Reference(id));
+        reference = PdfValue.Reference(id);
 
         // The encryption dictionary itself is written in the clear, so it goes out before the key
         // takes effect for everything that follows.
@@ -427,7 +431,7 @@ public sealed partial class PdfDocument
         PdfDeveloperExtensions.DeclareIso(this, 32004, ":2024", "https://www.iso.org/standard/45877.html");
     }
 
-    private PdfDictionary BuildTrailer(bool integrity = false)
+    private PdfDictionary BuildTrailer(PdfValue encrypt, bool integrity)
     {
         var trailer = new PdfDictionary(4);
         trailer.Set(PdfNames.Root, PdfValue.Reference(CatalogId));
@@ -435,7 +439,7 @@ public sealed partial class PdfDocument
         if (InfoId.IsValid && !SuppressInformationDictionary)
             trailer.Set(PdfNames.Info, PdfValue.Reference(InfoId));
 
-        if (Trailer.TryGetRaw(PdfNames.Encrypt, out PdfValue encrypt) && !encrypt.IsNull)
+        if (!encrypt.IsNull)
             trailer.Set(PdfNames.Encrypt, encrypt);
 
         trailer.Set(PdfNames.ID, PdfValue.Array(BuildFileIdentifier()));
@@ -499,9 +503,6 @@ public sealed partial class PdfDocument
         Enqueue(PdfValue.Reference(CatalogId));
         if (InfoId.IsValid)
             Enqueue(PdfValue.Reference(InfoId));
-
-        if (Trailer.TryGetRaw(PdfNames.Encrypt, out PdfValue encrypt))
-            Enqueue(encrypt);
 
         while (queue.Count > 0)
         {

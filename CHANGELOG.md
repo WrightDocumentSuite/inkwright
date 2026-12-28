@@ -5,6 +5,33 @@ public API is pre-1.0; breaking changes are called out explicitly.
 
 ## Unreleased
 
+## 0.2.2 — 2026-12-29
+
+### Fixed
+
+- A table row that crosses the bottom of a page no longer loses text. A row that a page can hold
+  moves to the next page whole; a taller one is divided and continues under the repeated header.
+  Reports with such rows can take more pages than before. A cell with a `Height` or `MaxHeight` of
+  its own still cuts what does not fit. See
+  [Tables](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/layout.md#tables).
+- `PdfForm.Flatten` no longer ticks unticked check boxes and radio buttons in forms that describe
+  only the ticked look.
+- `RedactText` removes text the page does not show, such as the recognised text under a scan, text
+  clipped away or outside the page, and text set at an angle, where it removed nothing. On a
+  scanned page the scan goes too, as an image that overlaps the phrase always did; with
+  `RemoveImages` off the words stay readable in the picture's data under the redaction box. See
+  [Physical Redaction](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/reading.md#physical-redaction)
+  for what it does not find.
+- `FindText` and `MarkText` find text set at an angle.
+- Saving a copy no longer changes how the open document is encrypted. An incremental save or a
+  signature made after `Save` or `ToArray` on an encrypted document produced a file other programs
+  could not read, and a plain document was marked as encrypted after an encrypted copy was saved.
+- An aligned text that ends on one page is no longer printed again on the next, letter by letter,
+  beside a longer neighbour in the same row. With a longer text the report ran to 20,000 pages.
+- A page break at the top of a page is ignored inside nested columns and below a page header built
+  from a column. The first case ran the report to 20,000 blank pages, the second stopped it with
+  `LayoutException`.
+
 ## 0.2.1 — 2026-12-23
 
 ### Fixed

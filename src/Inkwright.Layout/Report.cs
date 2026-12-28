@@ -218,6 +218,9 @@ public sealed class Report
         if (width <= 0 || height <= 0)
             throw new LayoutException("The margins leave no room for content.");
 
+        PageContext pages = context.Pages;
+        pages.ContentHeight = height;
+
         section.Header.Reset();
         section.Footer.Reset();
 
@@ -242,6 +245,9 @@ public sealed class Report
             section.Header.Draw(new LayoutSize(width, headerHeight), context);
         }
 
+        // The header and the footer are on every page and do not count as its content.
+        pages.ContentStartedOnPage = false;
+
         if (canvas is not null && footerHeight > 0)
         {
             canvas.Save().Translate(section.Margin.Left, section.Size.Height - section.Margin.Bottom - footerHeight);
@@ -252,6 +258,9 @@ public sealed class Report
         {
             section.Footer.Draw(new LayoutSize(width, footerHeight), context);
         }
+
+        pages.ContentStartedOnPage = false;
+        pages.ContentHeight = contentHeight;
 
         var area = new LayoutSize(width, contentHeight);
         SpacePlan plan = section.Content.Measure(area, context);

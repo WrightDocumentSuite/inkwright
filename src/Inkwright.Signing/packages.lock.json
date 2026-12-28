@@ -23,7 +23,7 @@
       "inkwright.forms": {
         "type": "Project",
         "dependencies": {
-          "Inkwright": "[0.2.1, )"
+          "Inkwright": "[0.2.2, )"
         }
       }
     }

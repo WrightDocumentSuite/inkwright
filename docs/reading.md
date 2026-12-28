@@ -141,6 +141,8 @@ document.Save("secret.pdf", new PdfSaveOptions
 
 Saving a loaded encrypted document without `Encryption` removes protection; with new settings it re-encrypts with a fresh key. Incremental save reuses the source file's key, so you can append to an encrypted document.
 
+How a copy is saved does not change the open document. After `Save` or `ToArray`, with or without `Encryption`, an incremental save or a signature still continues the source file with the source file's own encryption.
+
 ### Galois Counter Mode
 
 By default encryption uses cipher block chaining — version 5, revision 6, method `AESV3`. That is what any reader will open. ISO/TS 32003 adds Galois Counter Mode: version 6, revision 7, method `AESV4`.
@@ -303,6 +305,10 @@ document.Save("sanitized.pdf", new PdfSaveOptions { RemoveUnusedObjects = true }
 
 Character codes whose bounding boxes intersect a redaction rectangle are stripped from `Tj`, `TJ`, `'`, and `"` operators and replaced by exact `TJ` positioning adjustments so surviving text on the same line does not shift. Intersecting inline images, image XObjects (plus unreferenced `/XObject` resource entries), and annotations are removed before painting the redaction box as an `/Artifact`. Always save with `Save(...)` (full rewrite) and `RemoveUnusedObjects = true`. Incremental updates retain earlier revisions.
 
+`RedactText` looks for the phrase in everything the page's content holds, not only in what the page shows: the invisible recognised text under a scan, text that is clipped away or lies outside the page, text in hidden layers, and text set at any angle. It can therefore remove glyphs that `FindText` and `ExtractText` do not report. The scan itself is an image: with `RemoveImages` on, which is the default, an image that overlaps the phrase is removed as a whole, so a scanned page loses its picture. With `RemoveImages` off the picture stays, and so do the words in its data under the redaction box.
+
+The phrase is compared with the printed characters as they are. A word printed with a ligature (`ﬁ`), broken by a hyphen at the end of a line, set letter by letter with wide gaps or with two spaces instead of one is not found, and neither is text inside annotations and form fields. Check `GlyphsRemoved`, and redact such places by rectangle.
+
 Text alternatives go with the content they describe. `ActualText`, `Alt` and `E` are removed from each marked-content sequence containing a removed glyph or image, and from the structure element that owns it plus that element's ancestors, because they restate the removed content and nothing maps their characters to individual glyphs. After a partial overlap, extraction therefore falls back to the surviving glyphs. `PdfRedactionResult.SemanticEntriesRemoved` counts the entries removed.
 
 Redaction is local to the placement it selects. A Form XObject drawn on several pages, or twice on one page, is copied for the placement that changes; the others keep the original. To remove something everywhere it appears, use `document.RedactText`, which visits every page; nothing changes a shared object for all its placements at once. A form nothing else draws keeps its object number, so structure references to it stay valid. Shared resource dictionaries lose an entry only once no content stream still uses it.
@@ -311,7 +317,8 @@ When content cannot be checked against the regions, the operation throws `PdfRed
 
 Redaction rectangles are in page user space. Glyph cells are transformed with the text and
 graphics matrices, including rotation and reflection. Their axis-aligned bounds are conservative
-for skewed text. Applying marks consumes them only after a successful page rewrite. If a later
+for skewed text: the letters right beside the region can go with it. `RedactText` covers text set
+at a slant letter by letter and leaves out the overlay label there. Applying marks consumes them only after a successful page rewrite. If a later
 page fails, reopen the original before retrying the whole document.
 
 With annotation removal enabled, redacting a widget also removes its field and calculation-order

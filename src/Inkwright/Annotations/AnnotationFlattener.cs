@@ -67,8 +67,9 @@ internal static class AnnotationFlattener
         if (appearance.GetDictionary(AnnotationNames.N) is not { } states)
             return null;
 
+        // The only state of a form widget is usually the ticked one, so its presence proves nothing.
         PdfName? state = annotation.Dictionary.GetName(PdfName.Get("AS"));
-        if (state is null && states.Count == 1)
+        if (state is null && states.Count == 1 && annotation.Type != PdfAnnotationType.Widget)
         {
             foreach (PdfName only in states.Keys)
                 state = only;

@@ -179,8 +179,10 @@ public class SigningTests
         Assert.Equal(reason, lines[2].Trim());
     }
 
-    [Fact]
-    public void SignsAPasswordProtectedDocument()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SignsAPasswordProtectedDocument(bool afterSavingACopy)
     {
         using X509Certificate2 certificate = CreateCertificate("CN=Confidential Signer");
 
@@ -192,7 +194,11 @@ public class SigningTests
         });
 
         using PdfDocument document = PdfDocument.Load(locked, new IO.PdfReadOptions { Password = "open" });
+        if (afterSavingACopy)
+            document.ToArray();
+
         byte[] signed = PdfSigner.Sign(document, new PdfSignatureOptions { Certificate = certificate });
+        Assert.Contains("/Encrypt", System.Text.Encoding.Latin1.GetString(signed.AsSpan(locked.Length)), StringComparison.Ordinal);
 
         using PdfDocument reopened = PdfDocument.Load(signed, new IO.PdfReadOptions { Password = "open" });
         PdfSignatureInfo signature = Assert.Single(PdfSignatureVerifier.Verify(reopened, signed));

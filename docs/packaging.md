@@ -21,8 +21,8 @@ and check `git status` before treating its CI result as release evidence.
 From the clean public `inkwright` root:
 
 ```bash
-VERSION=0.2.1
-BASELINE_VERSION=0.2.0
+VERSION=0.2.2
+BASELINE_VERSION=0.2.1
 PACKAGE_DIR="artifacts/packages/$VERSION"
 PUBLIC_SHA=$(git rev-parse HEAD)
 export NUGET_PACKAGES="$PWD/artifacts/nuget-cache/$VERSION"
@@ -39,7 +39,7 @@ dotnet pack Inkwright.slnx -c Release --no-restore \
   --output "$PACKAGE_DIR"
 ```
 
-The validation properties must also be present during restore: they add the five 0.2.0 packages as
+The validation properties must also be present during restore: they add the five 0.2.1 packages as
 `PackageDownload` baselines. Passing them only to `dotnet pack --no-restore` leaves no baseline
 `.nupkg` for the API compatibility task.
 
@@ -48,10 +48,10 @@ The validation properties must also be present during restore: they add the five
 files. When a dependency is intentionally changed, run an ordinary restore locally, review every
 lock-file diff, commit it with the dependency change, and then repeat the locked restore.
 
-The `Version` parameter is intentionally set on the release command: the same commit can be built as prerelease (`0.2.1-preview.1`) or stable without editing the project. If the parameter is omitted, the value from `Directory.Build.props` is used.
+The `Version` parameter is intentionally set on the release command: the same commit can be built as prerelease (`0.2.2-preview.1`) or stable without editing the project. If the parameter is omitted, the value from `Directory.Build.props` is used.
 
-These examples reproduce the published `0.2.1` build against its `0.2.0` baseline.
-For the next release, set `BASELINE_VERSION=0.2.1` and choose an unused `VERSION` for all five IDs.
+These examples reproduce the `0.2.2` build against its `0.2.1` baseline.
+For the next release, set `BASELINE_VERSION=0.2.2` and choose an unused `VERSION` for all five IDs.
 Check the NuGet flat-container index immediately before publishing. Using `--skip-duplicate`
 can silently leave an older build in place.
 
@@ -65,7 +65,7 @@ check `.nuspec`, `README.md`, `NOTICE`, `lib/net10.0`, dependencies, and for `In
 Run the repository gates against that exact directory rather than inspecting an older wildcard:
 
 ```powershell
-$VERSION = '0.2.1'
+$VERSION = '0.2.2'
 $PACKAGE_DIR = "artifacts/packages/$VERSION"
 $PUBLIC_SHA = (git rev-parse HEAD).Trim()
 ./.github/scripts/Test-Packages.ps1 `
@@ -98,7 +98,7 @@ takes it from there and no longer looks at the local feed. A rebuilt package wit
 can sit untouched while the smoke test verifies yesterday's bytes.
 
 ```bash
-VERSION=0.2.1
+VERSION=0.2.2
 PUBLIC_ROOT="/absolute/path/to/public/inkwright"
 PACKAGE_DIR="$PUBLIC_ROOT/artifacts/packages/$VERSION"
 SMOKE_ROOT=$(mktemp -d)
@@ -145,7 +145,7 @@ before the first push; none may already list the version. Push dependencies in o
 each prerequisite is indexed before pushing its dependants:
 
 ```bash
-VERSION=0.2.1
+VERSION=0.2.2
 PACKAGE_DIR="artifacts/packages/$VERSION"
 SOURCE=https://api.nuget.org/v3/index.json
 

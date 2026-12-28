@@ -138,10 +138,20 @@ Header rows repeat at the top of every page the table occupies. Their state is r
 page — otherwise the repeat would come out empty because text in a cell remembers how much it already
 drew.
 
+A row that does not fit in the space left on the page moves to the next page whole. A row taller than
+a page is divided: it starts where it stands, each cell continues on the next page under the repeated
+header, and a cell that has shown everything stays empty there. A page break inside a cell divides the
+row in the same way.
+
+A cell with a `Height` or `MaxHeight` of its own is the exception. It shows what fits into that height
+and drops the rest, so that a form with fixed boxes keeps its page count. Use `MinHeight` when the box
+may grow.
+
 ## Page Breaks
 
 `container.PageBreak()` ends the page. A break that lands at the top of a page has already done its
-job and yields space instead of leaving a blank sheet behind.
+job and yields space instead of leaving a blank sheet behind. The page header and footer do not count
+as content above the break.
 
 ## When Nothing Fits
 

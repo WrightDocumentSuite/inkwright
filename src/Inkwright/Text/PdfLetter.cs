@@ -40,6 +40,15 @@ public readonly record struct PdfLetter(
     /// <summary>Whether this item is an ISO 32000 <c>ActualText</c> replacement rather than a glyph.</summary>
     internal bool IsActualText { get; init; }
 
+    /// <summary>
+    /// Whether the page does not show the glyph: it is painted invisibly, as the text under a scan
+    /// is, or lies outside the clipping path. Only a search meant to miss nothing gets such glyphs.
+    /// </summary>
+    internal bool IsUnseen { get; init; }
+
+    /// <summary>Whether the glyph is reflected, so that it rises to the right of its baseline.</summary>
+    internal bool IsMirrored { get; init; }
+
     /// <summary>The box the glyph occupies, from the baseline up.</summary>
     public PdfRectangle Bounds => PdfRectangle.FromSize(Origin.X, Origin.Y, Width, Height);
 

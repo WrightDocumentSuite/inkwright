@@ -122,7 +122,6 @@ public sealed class ColumnElement : LayoutElement
                 break;
 
             used += offset;
-            context.Pages.ContentStartedOnPage = true;
 
             if (context.Canvas is { } canvas)
             {
@@ -135,6 +134,9 @@ public sealed class ColumnElement : LayoutElement
                 item.Draw(new LayoutSize(available.Width, plan.Height), context);
             }
 
+            // Only now: the item measures its own content while it draws, and has to see the page
+            // as it was when this column measured the item.
+            context.Pages.ContentStartedOnPage = true;
             used += plan.Height;
             drewAnything = true;
 
@@ -218,10 +220,14 @@ public sealed class RowElement : LayoutElement
     {
         double[] widths = Distribute(available.Width);
         double x = 0;
+        bool started = context.Pages.ContentStartedOnPage;
 
         for (int i = 0; i < _items.Count; i++)
         {
             var size = new LayoutSize(widths[i], available.Height);
+
+            // Cells stand side by side, so what one of them drew is not above the next.
+            context.Pages.ContentStartedOnPage = started;
 
             if (context.Canvas is { } canvas)
             {

@@ -128,16 +128,43 @@ public static class TextSearch
         return Flatten(letters).Text.Replace('\n', ' ');
     }
 
-    /// <summary>The box a run of glyphs occupies, from a little below the baseline to the ascender.</summary>
+    /// <summary>
+    /// The box a glyph occupies, from a little below the baseline to the ascender. A glyph set at an
+    /// angle gets the upright box around it.
+    /// </summary>
     /// <param name="letter">The glyph to bound.</param>
     public static PdfRectangle BoundsOf(PdfLetter letter)
     {
         double height = letter.Height > 0 ? letter.Height : letter.FontSize;
-        return new PdfRectangle(
-            letter.Origin.X,
-            letter.Origin.Y - (height * 0.22),
-            letter.Origin.X + letter.Width,
-            letter.Origin.Y + (height * 0.78));
+
+        if (letter.Angle == 0 && !letter.IsMirrored)
+        {
+            return new PdfRectangle(
+                letter.Origin.X,
+                letter.Origin.Y - (height * 0.22),
+                letter.Origin.X + letter.Width,
+                letter.Origin.Y + (height * 0.78));
+        }
+
+        (double sin, double cos) = Math.SinCos(double.DegreesToRadians(letter.Angle));
+        double rise = letter.IsMirrored ? -1 : 1;
+        return new PdfRectangle(0, -height * 0.22, letter.Width, height * 0.78).Transform(
+            new PdfMatrix(cos, sin, -sin * rise, cos * rise, letter.Origin.X, letter.Origin.Y));
+    }
+
+    /// <summary>
+    /// How far a point is from a glyph's origin, along the glyph's baseline and across it. Measured
+    /// this way, a line set at any angle reads like a horizontal one.
+    /// </summary>
+    private static (double Along, double Across) Offset(PdfLetter from, PdfPoint to)
+    {
+        double x = to.X - from.Origin.X;
+        double y = to.Y - from.Origin.Y;
+        if (from.Angle == 0)
+            return (x, y);
+
+        (double sin, double cos) = Math.SinCos(double.DegreesToRadians(from.Angle));
+        return ((x * cos) + (y * sin), (y * cos) - (x * sin));
     }
 
     private static (string Text, int[] Map) Flatten(IReadOnlyList<PdfLetter> letters)
@@ -145,22 +172,22 @@ public static class TextSearch
         var text = new StringBuilder(letters.Count + 16);
         List<int> map = new(letters.Count + 16);
 
-        double previousEnd = double.NaN;
-        double previousBaseline = double.NaN;
-
         for (int i = 0; i < letters.Count; i++)
         {
             PdfLetter letter = letters[i];
+            bool newLine = false;
+            bool gap = false;
 
             // Text is usually drawn without space glyphs, so a gap wide enough to read as a word
             // break becomes a separator that belongs to no glyph. A move to another baseline is
             // kept apart from a plain gap, because only a real line break can be what a trailing
             // hyphen was breaking a word across.
-            bool newLine = !double.IsNaN(previousBaseline) &&
-                           Math.Abs(previousBaseline - letter.Origin.Y) > Math.Max(1, letter.FontSize * 0.3);
-
-            bool gap = !double.IsNaN(previousEnd) &&
-                       letter.Origin.X - previousEnd > letter.FontSize * 0.18;
+            if (i > 0)
+            {
+                (double along, double across) = Offset(letters[i - 1], letter.Origin);
+                newLine = Math.Abs(across) > Math.Max(1, letter.FontSize * 0.3);
+                gap = along - letters[i - 1].Width > letter.FontSize * 0.18;
+            }
 
             if ((newLine || gap) && text.Length > 0 && text[^1] is not (' ' or '\n'))
             {
@@ -173,9 +200,6 @@ public static class TextSearch
                 text.Append(c);
                 map.Add(i);
             }
-
-            previousEnd = letter.Origin.X + letter.Width;
-            previousBaseline = letter.Origin.Y;
         }
 
         return (text.ToString(), [.. map]);
@@ -185,22 +209,21 @@ public static class TextSearch
     {
         List<PdfRectangle> areas = [];
         PdfRectangle current = default;
-        double baseline = double.NaN;
+        PdfLetter first = run[0];
 
         foreach (PdfLetter letter in run)
         {
             PdfRectangle bounds = BoundsOf(letter);
 
-            if (double.IsNaN(baseline) || Math.Abs(baseline - letter.Origin.Y) <= Math.Max(1, letter.FontSize * 0.3))
+            if (Math.Abs(Offset(first, letter.Origin).Across) <= Math.Max(1, letter.FontSize * 0.3))
             {
                 current = current.IsEmpty ? bounds : current.Union(bounds);
-                baseline = double.IsNaN(baseline) ? letter.Origin.Y : baseline;
                 continue;
             }
 
             areas.Add(current);
             current = bounds;
-            baseline = letter.Origin.Y;
+            first = letter;
         }
 
         if (!current.IsEmpty)

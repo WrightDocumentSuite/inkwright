@@ -1,6 +1,7 @@
 using Inkwright.Annotations;
 using Inkwright.Content;
 using Inkwright.Cos;
+using Inkwright.Text;
 
 namespace Inkwright.Redaction;
 
@@ -26,6 +27,50 @@ internal static partial class PdfRedactor
         OverlaySpec[] specs = [.. targets.Select(r => new OverlaySpec(r, options.FillColor, options.OverlayText))];
         return Execute(page, targets, specs, options);
     }
+
+    internal static PdfRedactionResult RedactText(
+        PdfPage page, string phrase, PdfRedactionOptions? options, StringComparison comparison)
+    {
+        options ??= PdfRedactionOptions.Default;
+
+        // The phrase is looked for in what the page shows, in what it does not show, and in both
+        // together. Each view can hold a match that the others break up: a word cut by the edge of
+        // the page is whole only in the last one, and recognised text running between the letters
+        // of printed text hides the printed word from it.
+        List<PdfLetter> all = TextExtractor.ExtractEveryLetter(page);
+        List<PdfLetter> shown = all.FindAll(letter => !letter.IsUnseen);
+        IEnumerable<PdfTextMatch> matches = TextSearch.Find(all, phrase, comparison);
+
+        if (shown.Count < all.Count)
+        {
+            matches = matches
+                .Concat(TextSearch.Find(shown, phrase, comparison))
+                .Concat(TextSearch.Find(all.FindAll(letter => letter.IsUnseen), phrase, comparison));
+        }
+
+        HashSet<PdfRectangle> regions = [];
+        List<OverlaySpec> specs = [];
+
+        foreach (PdfTextMatch match in matches)
+        {
+            // An upright box around a slanted line covers whatever is written beside the line, so
+            // such text is taken letter by letter. No label fits into boxes that small.
+            bool slanted = match.Letters.Any(IsSlanted);
+
+            foreach (PdfRectangle area in slanted ? match.Letters.Select(TextSearch.BoundsOf) : match.Areas)
+            {
+                if (!area.IsEmpty && regions.Add(area))
+                    specs.Add(new OverlaySpec(area, options.FillColor, slanted ? null : options.OverlayText));
+            }
+        }
+
+        return specs.Count == 0
+            ? default
+            : Execute(page, [.. specs.Select(spec => spec.Region)], [.. specs], options);
+    }
+
+    private static bool IsSlanted(PdfLetter letter) =>
+        Math.Abs(Math.IEEERemainder(letter.Angle, 90)) > 1;
 
     internal static PdfRedactionResult ApplyAnnotationRedactions(PdfPage page, PdfRedactionOptions? options)
     {

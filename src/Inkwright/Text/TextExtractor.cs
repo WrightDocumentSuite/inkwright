@@ -32,12 +32,21 @@ public static class TextExtractor
             : letters;
     }
 
-    private static List<PdfLetter> ExtractPaintedLetters(PdfPage page, TextExtractionOptions options)
+    /// <summary>
+    /// Extracts every glyph the content stream holds, shown or not: text painted invisibly, clipped
+    /// away or lying outside the page is still there for anyone who opens the file with a parser.
+    /// </summary>
+    internal static List<PdfLetter> ExtractEveryLetter(PdfPage page) =>
+        ExtractPaintedLetters(page, TextExtractionOptions.Default, unseen: true);
+
+    private static List<PdfLetter> ExtractPaintedLetters(
+        PdfPage page, TextExtractionOptions options, bool unseen = false)
     {
         var state = new ExtractionState(
             page.Document,
             options.SkipHiddenLayers ? page.Document.OptionalContent : null,
             options.UseActualText,
+            unseen,
             page.CropBox);
 
         state.Run(page.GetContent(), page.Resources, PdfMatrix.Identity, 0);
@@ -245,6 +254,7 @@ public static class TextExtractor
         PdfDocument document,
         PdfOptionalContent? layers,
         bool useActualText,
+        bool keepUnseen,
         PdfRectangle visibleBounds)
     {
         private readonly Dictionary<PdfDictionary, LoadedFont> _fonts = [];
@@ -762,17 +772,23 @@ public static class TextExtractor
                     _textClipPath.Polygon(origin, advance, advance + offset, up);
                 }
 
-                if (!hidden && paints && _state.Clip.Intersects(origin, advance, up) &&
-                    font.GetText(code) is { Length: > 0 } text)
+                bool seen = !hidden && paints && _state.Clip.Intersects(origin, advance, up);
+
+                if ((seen || keepUnseen) && font.GetText(code) is { Length: > 0 } text)
                 {
                     double drawn = origin.DistanceTo(advance);
                     double height = origin.DistanceTo(up);
                     double angle = double.RadiansToDegrees(Math.Atan2(advance.Y - origin.Y, advance.X - origin.X));
 
+                    PdfPoint along = advance - origin;
+                    PdfPoint rise = up - origin;
+
                     MarkedContentContext? context = _marked.Count > 0 ? _marked.Peek() : null;
                     Letters.Add(new PdfLetter(
                         text, origin, drawn, height, height, _state.FontName, double.IsNaN(angle) ? 0 : angle)
                     {
+                        IsUnseen = !seen,
+                        IsMirrored = (along.X * rise.Y) - (along.Y * rise.X) < 0,
                         MarkedContentId = context?.MarkedContentId,
                         MarkedContentStream = context?.Stream ?? PdfObjectId.None,
                     });

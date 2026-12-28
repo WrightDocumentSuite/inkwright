@@ -85,6 +85,66 @@ public class IncrementalSaveTests
         Assert.Contains("first", Encoding.ASCII.GetString(reloaded.Pages[0].GetContent()), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SavingACopyLeavesAnEncryptedDocumentReadyForAppending(bool copyIsEncrypted)
+    {
+        using var source = PdfDocument.Create();
+        source.Pages.Add().SetContent("% first"u8.ToArray());
+        byte[] encrypted = source.ToArray(new PdfSaveOptions
+        {
+            Encryption = new PdfEncryptionSettings { UserPassword = "pw" },
+        });
+
+        using PdfDocument document = PdfDocument.Load(encrypted, new PdfReadOptions { Password = "pw" });
+        byte[] copy = document.ToArray(new PdfSaveOptions
+        {
+            Encryption = copyIsEncrypted ? new PdfEncryptionSettings { UserPassword = "other" } : null,
+        });
+
+        document.Pages.Add().SetContent("% second"u8.ToArray());
+        byte[] updated = document.ToIncrementalArray();
+
+        // The appended revision has to name the encryption it is written with, or a reader that
+        // goes by the last trailer takes everything in the file for plain data.
+        Assert.True(updated.AsSpan(0, encrypted.Length).SequenceEqual(encrypted));
+        Assert.Contains("/Encrypt", Encoding.Latin1.GetString(updated.AsSpan(encrypted.Length)), StringComparison.Ordinal);
+
+        using PdfDocument reloaded = PdfDocument.Load(updated, new PdfReadOptions { Password = "pw" });
+        Assert.True(reloaded.WasEncrypted);
+        Assert.False(reloaded.Reader!.WasRebuilt);
+        Assert.Contains("first", Encoding.ASCII.GetString(reloaded.Pages[0].GetContent()), StringComparison.Ordinal);
+        Assert.Contains("second", Encoding.ASCII.GetString(reloaded.Pages[1].GetContent()), StringComparison.Ordinal);
+
+        using PdfDocument other = PdfDocument.Load(copy, new PdfReadOptions { Password = "other" });
+        Assert.Equal(copyIsEncrypted, other.WasEncrypted);
+        Assert.Contains("first", Encoding.ASCII.GetString(other.Pages[0].GetContent()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEncryptedCopyDoesNotMarkAPlainDocumentAsEncrypted()
+    {
+        using PdfDocument document = PdfDocument.Load(MinimalPdf.OnePage());
+        byte[] encrypted = document.ToArray(new PdfSaveOptions
+        {
+            Encryption = new PdfEncryptionSettings { UserPassword = "pw" },
+        });
+
+        document.Pages.Add().SetContent("% second"u8.ToArray());
+
+        foreach (byte[] plain in (byte[][])[document.ToIncrementalArray(), document.ToArray()])
+        {
+            Assert.DoesNotContain("/Encrypt", Encoding.Latin1.GetString(plain), StringComparison.Ordinal);
+            using PdfDocument reloaded = PdfDocument.Load(plain);
+            Assert.False(reloaded.WasEncrypted);
+            Assert.Contains("second", Encoding.ASCII.GetString(reloaded.Pages[1].GetContent()), StringComparison.Ordinal);
+        }
+
+        using PdfDocument copy = PdfDocument.Load(encrypted, new PdfReadOptions { Password = "pw" });
+        Assert.True(copy.WasEncrypted);
+    }
+
     [Fact]
     public void RefusesToAppendToARebuiltFile()
     {
