@@ -49,11 +49,30 @@ public readonly record struct PdfLetter(
     /// <summary>Whether the glyph is reflected, so that it rises to the right of its baseline.</summary>
     internal bool IsMirrored { get; init; }
 
-    /// <summary>The box the glyph occupies, from the baseline up.</summary>
-    public PdfRectangle Bounds => PdfRectangle.FromSize(Origin.X, Origin.Y, Width, Height);
+    /// <summary>
+    /// The box the glyph occupies, from the baseline up. A glyph set at an angle gets the upright box
+    /// around it.
+    /// </summary>
+    public PdfRectangle Bounds => IsUpright
+        ? PdfRectangle.FromSize(Origin.X, Origin.Y, Width, Height)
+        : new PdfRectangle(0, 0, Width, Height).Transform(Placement);
 
     /// <summary>The point the next glyph on the same baseline would start at.</summary>
-    public PdfPoint End => new(Origin.X + Width, Origin.Y);
+    public PdfPoint End => IsUpright ? new(Origin.X + Width, Origin.Y) : Placement.Transform(new PdfPoint(Width, 0));
+
+    /// <summary>Whether the glyph stands as it would in ordinary text; rounding is not an angle.</summary>
+    internal bool IsUpright => Math.Abs(Angle) < 0.01 && !IsMirrored;
+
+    /// <summary>Takes a glyph drawn at the origin of an upright page to where it stands on this one.</summary>
+    internal PdfMatrix Placement
+    {
+        get
+        {
+            (double sin, double cos) = Math.SinCos(double.DegreesToRadians(Angle));
+            double rise = IsMirrored ? -1 : 1;
+            return new PdfMatrix(cos, sin, -sin * rise, cos * rise, Origin.X, Origin.Y);
+        }
+    }
 
     /// <summary>Whether the glyph is whitespace.</summary>
     public bool IsWhiteSpace => Text.Length == 0 || Text.All(char.IsWhiteSpace);

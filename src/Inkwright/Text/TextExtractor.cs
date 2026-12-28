@@ -39,6 +39,24 @@ public static class TextExtractor
     internal static List<PdfLetter> ExtractEveryLetter(PdfPage page) =>
         ExtractPaintedLetters(page, TextExtractionOptions.Default, unseen: true);
 
+    /// <summary>
+    /// The characters a form XObject shows, such as the appearance of a form field, in the order it
+    /// paints them. Nothing is added for the gaps between them.
+    /// </summary>
+    internal static string ExtractFormText(PdfDocument document, PdfStream form)
+    {
+        var state = new ExtractionState(
+            document,
+            layers: null,
+            useActualText: false,
+            keepUnseen: false,
+            PdfRectangle.FromArray(form.Dictionary.GetArray(PdfName.Get("BBox"))));
+
+        PdfDictionary resources = form.Dictionary.GetDictionary(PdfName.Get("Resources")) ?? new PdfDictionary();
+        state.Run(form.Decode().Span, resources, PdfMatrix.Identity, 0);
+        return string.Concat(state.Letters.Select(letter => letter.Text));
+    }
+
     private static List<PdfLetter> ExtractPaintedLetters(
         PdfPage page, TextExtractionOptions options, bool unseen = false)
     {
@@ -112,7 +130,10 @@ public static class TextExtractor
             : Compose(letters, options);
     }
 
-    /// <summary>Groups letters into lines and joins them, inserting spaces where the gaps say so.</summary>
+    /// <summary>
+    /// Groups letters into lines and joins them, inserting spaces where the gaps say so. Text that
+    /// runs in another direction than most of it follows in lines of its own.
+    /// </summary>
     /// <param name="letters">The letters to compose.</param>
     /// <param name="options">What to do beyond joining the glyphs; the defaults do nothing extra.</param>
     public static string Compose(IReadOnlyList<PdfLetter> letters, TextExtractionOptions? options = null)
@@ -128,13 +149,17 @@ public static class TextExtractor
             return ComposeInOrder(letters, options);
 
         if (options.InferReadingOrder)
-        {
-            PdfRectangle bounds = letters
-                .Select(letter => letter.Bounds)
-                .Aggregate((left, right) => left.Union(right));
-            return TextLayoutAnalyzer.Compose(bounds, letters, options.ResolveBidirectional);
-        }
+            return TextLayoutAnalyzer.Compose(null, letters, options.ResolveBidirectional);
 
+        var text = new StringBuilder(letters.Count + 16);
+        foreach (TextDirection direction in TextDirection.Split(letters))
+            ComposeLines(direction.Upright, options, text);
+
+        return text.ToString();
+    }
+
+    private static void ComposeLines(List<PdfLetter> letters, TextExtractionOptions options, StringBuilder text)
+    {
         // Group by baseline, allowing for the slight drift that superscripts and rounding introduce.
         List<List<PdfLetter>> lines = [];
         foreach (PdfLetter letter in letters)
@@ -162,7 +187,6 @@ public static class TextExtractor
 
         lines.Sort((a, b) => b[0].Origin.Y.CompareTo(a[0].Origin.Y));
 
-        var text = new StringBuilder(letters.Count + lines.Count);
         var current = new StringBuilder(64);
 
         foreach (List<PdfLetter> line in lines)
@@ -189,8 +213,6 @@ public static class TextExtractor
             text.Append(options.ResolveBidirectional ? Bidi.Resolve(current.ToString()).Text : current);
             text.Append('\n');
         }
-
-        return text.ToString();
     }
 
     /// <summary>
@@ -206,13 +228,12 @@ public static class TextExtractor
 
         int? sequence = letters[0].MarkedContentId;
         PdfObjectId sequenceStream = letters[0].MarkedContentStream;
-        double previousEnd = double.NaN;
-        double baseline = double.NaN;
+        PdfLetter? previous = null;
 
         foreach (PdfLetter letter in letters)
         {
-            bool moved = !double.IsNaN(baseline) &&
-                         Math.Abs(baseline - letter.Origin.Y) > Math.Max(1, letter.FontSize * 0.3);
+            (double along, double across) = previous is { } last ? TextSearch.Offset(last, letter.Origin) : default;
+            bool moved = Math.Abs(across) > Math.Max(1, letter.FontSize * 0.3);
 
             if (letter.MarkedContentId != sequence ||
                 letter.MarkedContentStream != sequenceStream ||
@@ -221,19 +242,15 @@ public static class TextExtractor
                 Flush(text, current, options);
                 sequence = letter.MarkedContentId;
                 sequenceStream = letter.MarkedContentStream;
-                previousEnd = double.NaN;
             }
-
-            if (!double.IsNaN(previousEnd))
+            else if (previous is { } before && along - before.Width > letter.FontSize * 0.18 &&
+                     !letter.IsWhiteSpace && current.Length > 0 && current[^1] != ' ')
             {
-                double gap = letter.Origin.X - previousEnd;
-                if (gap > letter.FontSize * 0.18 && !letter.IsWhiteSpace && current.Length > 0 && current[^1] != ' ')
-                    current.Append(' ');
+                current.Append(' ');
             }
 
             current.Append(letter.Text);
-            previousEnd = letter.Origin.X + letter.Width;
-            baseline = letter.Origin.Y;
+            previous = letter;
         }
 
         Flush(text, current, options);
@@ -589,6 +606,7 @@ public static class TextExtractor
                 MarkedContentId = replacement.Context?.MarkedContentId,
                 MarkedContentStream = replacement.Context?.Stream ?? PdfObjectId.None,
                 IsActualText = true,
+                IsMirrored = basis.IsMirrored,
             });
         }
 

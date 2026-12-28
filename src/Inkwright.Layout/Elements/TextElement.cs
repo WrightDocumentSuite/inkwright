@@ -8,7 +8,8 @@ namespace Inkwright.Layout.Elements;
 /// <summary>
 /// A paragraph of styled runs. Lines are broken greedily at the points UAX #14 calls direct break
 /// opportunities — spaces, hyphens and the ends of CJK glyphs — and a paragraph that runs past the
-/// bottom of a page keeps its place so the rest continues on the next one.
+/// bottom of a page keeps its place so the rest continues on the next one. A no-break space, the
+/// minus of a number and a change of style in the middle of a word are no places to break a line.
 /// </summary>
 public sealed class TextElement : LayoutElement
 {
@@ -264,6 +265,7 @@ public sealed class TextElement : LayoutElement
     {
         List<Line> lines = [];
         List<Fragment> current = [];
+        List<Token> word = [];
         double currentWidth = 0;
         int gaps = 0;
 
@@ -297,6 +299,49 @@ public sealed class TextElement : LayoutElement
 
         foreach (Token token in Tokenize(context))
         {
+            if (word.Count > 0 && !token.IsGlued)
+                PlaceWord();
+
+            // Nearly every word is one token, which needs no collecting.
+            if (word.Count == 0 && !token.MayGoOn)
+                Place(token);
+            else
+                word.Add(token);
+        }
+
+        PlaceWord();
+        Commit(last: true);
+        return lines;
+
+        // What belongs together moves to the next line together. When no line is wide enough for it,
+        // the seams it does have are better places to break than the middle of a number.
+        void PlaceWord()
+        {
+            if (word.Count > 1)
+            {
+                double width = word.Sum(token => token.Width);
+                if (width <= maxWidth + 0.01)
+                {
+                    if (currentWidth + width > maxWidth + 0.01 && current.Count > 0)
+                        Commit(last: false);
+
+                    foreach (Token token in word)
+                        current.AddRange(token.Pieces ?? [token.Whole]);
+
+                    currentWidth += width;
+                    word.Clear();
+                    return;
+                }
+            }
+
+            foreach (Token token in word)
+                Place(token.IsNoBreakSpace && word.Count > 1 ? token.AsGap() : token);
+
+            word.Clear();
+        }
+
+        void Place(in Token token)
+        {
             if (token.IsLineBreak)
             {
                 if (current.Count == 0)
@@ -304,11 +349,11 @@ public sealed class TextElement : LayoutElement
                 else
                     Commit(last: true);
 
-                continue;
+                return;
             }
 
             if (token.IsGap && current.Count == 0)
-                continue;
+                return;
 
             double width = token.Width;
 
@@ -317,7 +362,7 @@ public sealed class TextElement : LayoutElement
                 Commit(last: false);
 
                 if (token.IsGap)
-                    continue;
+                    return;
             }
 
             if (width > maxWidth && !token.IsGap)
@@ -331,7 +376,7 @@ public sealed class TextElement : LayoutElement
                     currentWidth += piece.Width;
                 }
 
-                continue;
+                return;
             }
 
             if (token.Pieces is { } pieces)
@@ -343,9 +388,6 @@ public sealed class TextElement : LayoutElement
             if (token.IsGap)
                 gaps++;
         }
-
-        Commit(last: true);
-        return lines;
     }
 
     private static IEnumerable<Fragment> SplitLongWord(Token token, double maxWidth)
@@ -378,6 +420,10 @@ public sealed class TextElement : LayoutElement
 
     private IEnumerable<Token> Tokenize(LayoutContext context)
     {
+        // Both outlive a run: a word goes on through a change of style.
+        bool glued = false;
+        bool inWord = false;
+
         foreach (Run run in _runs)
         {
             TextStyle style = Combine(BaseStyle, run.Style);
@@ -392,6 +438,7 @@ public sealed class TextElement : LayoutElement
                 if (c == '\n')
                 {
                     yield return Token.LineBreak(style);
+                    glued = inWord = false;
                     index++;
                     continue;
                 }
@@ -402,25 +449,41 @@ public sealed class TextElement : LayoutElement
                     continue;
                 }
 
-                if (char.IsWhiteSpace(c))
+                int start = index;
+                if (IsGap(c))
                 {
-                    int start = index;
-                    while (index < text.Length && char.IsWhiteSpace(text[index]) && text[index] != '\n')
+                    while (index < text.Length && IsGap(text[index]) && text[index] != '\n')
                         index++;
 
                     yield return Shape(text[start..index], font, style, isGap: true);
+                    glued = inWord = false;
                     continue;
                 }
 
-                int wordStart = index;
-                while (index < text.Length && !char.IsWhiteSpace(text[index]) && !IsBreakAfter(text[index]))
-                    index++;
+                if (IsNoBreakSpace(c))
+                {
+                    while (index < text.Length && IsNoBreakSpace(text[index]))
+                        index++;
+
+                    yield return Shape(text[start..index], font, style, isGap: false) with { IsNoBreakSpace = true, IsGlued = glued, MayGoOn = true };
+                    glued = true;
+                    inWord = false;
+                    continue;
+                }
 
                 // A hyphen or a CJK glyph ends a word and stays with it.
-                if (index < text.Length && IsBreakAfter(text[index]))
+                bool ends = false;
+                while (index < text.Length && !char.IsWhiteSpace(text[index]) && !ends)
+                {
+                    ends = IsBreakAfter(text[index], inWord, index + 1 < text.Length ? text[index + 1] : ' ');
+                    inWord = !ends && (inWord || char.IsLetterOrDigit(text[index]));
                     index++;
+                }
 
-                yield return Shape(text[wordStart..index], font, style, isGap: false);
+                bool goesOn = !ends && (index == text.Length || !IsGap(text[index]));
+                Token word = Shape(text[start..index], font, style, isGap: false);
+                yield return glued || goesOn ? word with { IsGlued = glued, MayGoOn = goesOn } : word;
+                glued = goesOn;
             }
         }
     }
@@ -448,10 +511,24 @@ public sealed class TextElement : LayoutElement
     private static Fragment Piece(string text, PdfFont drawn, FontSelection font, TextStyle style, bool isGap) =>
         new(text, drawn, font.Ascent, style, Measure(text, drawn, style), isGap);
 
-    private static bool IsBreakAfter(char c) =>
-        c is '-' or '\u2013' or '\u2014' or '/' ||
-        c is >= '\u4E00' and <= '\u9FFF' ||
-        c is >= '\u3040' and <= '\u30FF';
+    private static bool IsGap(char c) => char.IsWhiteSpace(c) && !IsNoBreakSpace(c);
+
+    /// <summary>The spaces that hold a line together: the plain one, the narrow one and the one as wide as a digit.</summary>
+    private static bool IsNoBreakSpace(char c) => c is '\u00A0' or '\u202F' or '\u2007';
+
+    /// <summary>
+    /// Whether a line may end after a character. A hyphen or a dash divides a word only after some of
+    /// it: at the start it is a minus or the mark of an option, and belongs to what follows.
+    /// </summary>
+    /// <param name="c">The character.</param>
+    /// <param name="inWord">Whether a letter or a digit of the same word precedes it.</param>
+    /// <param name="next">The character after it.</param>
+    private static bool IsBreakAfter(char c, bool inWord, char next) =>
+        IsDivider(c)
+            ? inWord && !IsDivider(next) && !IsNoBreakSpace(next)
+            : c is >= '\u4E00' and <= '\u9FFF' or >= '\u3040' and <= '\u30FF' && !IsNoBreakSpace(next);
+
+    private static bool IsDivider(char c) => c is '-' or '\u2013' or '\u2014' or '/';
 
     private static double Measure(string text, PdfFont font, TextStyle style)
     {
@@ -476,6 +553,16 @@ public sealed class TextElement : LayoutElement
         Fragment Whole, IReadOnlyList<Fragment>? Pieces, TextStyle Style, double Width, bool IsLineBreak)
     {
         internal bool IsGap => Whole.IsGap;
+
+        /// <summary>Whether no line may end between the token before this one and this one.</summary>
+        internal bool IsGlued { get; init; }
+
+        /// <summary>Whether a glued token may follow, which only the next one tells.</summary>
+        internal bool MayGoOn { get; init; }
+
+        internal bool IsNoBreakSpace { get; init; }
+
+        internal Token AsGap() => Pieces is null ? this with { Whole = Whole with { IsGap = true } } : this;
 
         internal static Token LineBreak(TextStyle style) => new(default, null, style, 0, true);
 

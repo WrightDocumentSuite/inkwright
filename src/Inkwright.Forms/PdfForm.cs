@@ -224,6 +224,7 @@ public sealed class PdfForm : IReadOnlyCollection<PdfFormField>
                 continue;
 
             AppearanceGenerator.Update(field);
+            field.DrawnValue = field.Value;
             redrawn++;
         }
 
@@ -251,12 +252,13 @@ public sealed class PdfForm : IReadOnlyCollection<PdfFormField>
 
     /// <summary>
     /// Draws every field's appearance into the page content and removes the interactivity, which is
-    /// what makes a filled form safe to archive and impossible to change back.
+    /// what makes a filled form safe to archive and impossible to change back. A field keeps the look
+    /// it came with unless its value was changed since; a hidden field is removed without being drawn.
     /// </summary>
     public void Flatten()
     {
         foreach (PdfFormField field in _fields)
-            AppearanceGenerator.Update(field);
+            AppearanceGenerator.Refresh(field);
 
         foreach (PdfPage page in Document.Pages)
             AppearanceGenerator.FlattenPage(page, _fields);
@@ -456,6 +458,7 @@ public sealed class PdfForm : IReadOnlyCollection<PdfFormField>
         if (!hasNamedKids && (dictionary.ContainsKey(PdfName.Get("FT")) || dictionary.ContainsKey(PdfName.Get("T"))))
         {
             var field = new PdfFormField(this, id, dictionary, name);
+            field.DrawnValue = field.Value;
             _fields.Add(field);
             _byName[name] = field;
         }

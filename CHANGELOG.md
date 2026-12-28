@@ -3,7 +3,55 @@
 Notable user-visible changes are recorded here. The project follows semantic versioning while its
 public API is pre-1.0; breaking changes are called out explicitly.
 
-## Unreleased
+## 0.3.0 — 2026-12-29
+
+### Changed
+
+- `AreSubsequentChangesPermitted` also judges signatures that certify nothing. Filling in, signing
+  and commenting stay permitted after them; a replaced page, a new text field or a script is now a
+  violation. Before, any change passed as long as no certification or field lock was involved. See
+  [Verification](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/signing.md#verification).
+- The name of a group in a `PdfFieldLock` stands for every field in it: `Include("customer")`
+  freezes `customer.name`, where it froze nothing, and `Exclude("customer")` leaves it free.
+- `PdfForm.Flatten` keeps the look a field came with and draws it again only when it is out of date
+  or missing. Before, every text field was drawn again and lost the font, spacing and formatting the
+  form had given it. Fields a viewer hides are removed without being drawn, where their values used
+  to appear on the page. See
+  [Flattening](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/forms.md#flattening).
+- A list box is drawn with its options and marks the chosen ones, where it showed the chosen value
+  only. Lists and combo boxes show the label of an option instead of its export value, and
+  `PdfFormField.DisplayValue` returns that label.
+- `ExtractText` reads turned text along its own baseline and puts the most common direction of the page
+  first. `PdfLetter.Bounds` and `PdfLetter.End` follow the angle of the glyph; both described the glyph
+  as if it stood upright. Nothing changes for upright text. See
+  [Turned Text](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/text.md#turned-text).
+- A report throws `LayoutException` when a page header or footer does not fit on the page or a section
+  is not over after 20,000 pages. The header was left out before, and the report ended there.
+
+### Fixed
+
+- Verification notices changes after a certification or a field lock that it used to miss: another
+  look or default value on a field, new fields, widgets that belong to no field, scripts, layers and
+  other catalog entries, page actions, the title, changed tags, and removed validation data.
+- The rules of a signature are read from the revision it covers. An update could write the signature
+  dictionary again without its `DocMDP` entry and go unnoticed.
+- Filling in a certified document that needs a password is no longer reported as a violation.
+- A signature is recognised as covering the whole file when a comment precedes its value, and no
+  longer when the gap holds more than that value.
+- One signature that cannot be decoded no longer stops `Verify` with `AsnContentException`.
+- A filled multi-line field breaks long lines to its width instead of cutting them off, a comb field
+  puts each letter in its cell, and an automatic size shrinks until the text fits.
+- Writing a value keeps the background, the border and the rotation of the field.
+- A currency sign written as an escape in the format of a field, such as `"\u20ac"`, shows as `€`.
+- Text printed on its side or at an angle no longer comes out one letter per line, and tables and
+  Markdown are recognised on such pages.
+- An incremental save of a file with a nested page tree no longer writes every page again when the
+  pages have not changed.
+- A page added to a file whose page tree sets `/Rotate` or `/CropBox` for all pages is no longer turned
+  or cropped by it.
+- A table cell after a column span gets the width of its own column instead of a column further left.
+- Lines are no longer broken at no-break spaces, after a leading minus, or where the style changes
+  inside a word.
 
 ## 0.2.2 — 2026-12-29
 

@@ -276,6 +276,10 @@ public sealed partial class PdfDocument
 
     private void RebuildPageTree()
     {
+        if (KeepsLoadedPageTree())
+            return;
+
+        _loadedPageTree = null;
         SeparatePageTreeRootFromPages();
 
         var kids = new PdfArray(Pages.Count) { Resolver = this };
@@ -292,10 +296,12 @@ public sealed partial class PdfDocument
                 MarkChanged(page.Id);
             }
 
+            StateWhatTheRootWouldSupply(page);
             kids.Add(PdfValue.Reference(page.Id));
         }
 
-        // The tree the model writes is one node deep, so nothing above the pages inherits any more.
+        // The tree the model writes is one node deep. The root keeps what it hands down, because an
+        // incremental save leaves out the pages that rely on it.
         if (!SameKids(PageTreeRoot.GetArray(PdfNames.Kids), kids))
         {
             PageTreeRoot.Set(PdfNames.Type, PdfValue.Name(PdfNames.Pages));
@@ -310,6 +316,72 @@ public sealed partial class PdfDocument
             Catalog.Set(PdfNames.Pages, PdfValue.Reference(PageTreeRootId));
             MarkChanged(CatalogId);
         }
+    }
+
+    /// <summary>
+    /// Whether the tree the file came with still describes the document. Building another one touches
+    /// every page, which an incremental save would then have to write again for the sake of a title.
+    /// </summary>
+    private bool KeepsLoadedPageTree()
+    {
+        if (_loadedPageTree is not { } loaded || loaded.Length != Pages.Count ||
+            Catalog[PdfNames.Pages] != PdfValue.Reference(PageTreeRootId))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < loaded.Length; i++)
+        {
+            if (Pages[i].Id != loaded[i] || InheritsWhatItDropped(Pages[i].Dictionary))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Writes down the attributes a page does without where the root would hand down its own. A page
+    /// added to a document whose root is turned or cropped would otherwise come out the same way.
+    /// </summary>
+    private void StateWhatTheRootWouldSupply(PdfPage page)
+    {
+        if (Missing(PdfNames.Resources))
+            _ = page.Resources;
+
+        if (Missing(PdfNames.MediaBox))
+            page.MediaBox = page.MediaBox;
+
+        if (Missing(PdfNames.CropBox))
+            page.CropBox = page.CropBox;
+
+        if (Missing(PdfNames.Rotate))
+            page.Rotation = page.Rotation;
+
+        bool Missing(PdfName key) => PageTreeRoot.ContainsKey(key) && !page.Dictionary.ContainsKey(key);
+    }
+
+    /// <summary>
+    /// Whether a node above the page supplies an attribute the page has no entry for. Loading gave
+    /// the page a copy of everything it inherits, so the caller has removed the entry on purpose.
+    /// </summary>
+    private static bool InheritsWhatItDropped(PdfDictionary page)
+    {
+        foreach (PdfName key in PageTreeWalker.Inheritable)
+        {
+            if (page.ContainsKey(key))
+                continue;
+
+            PdfDictionary? node = page.GetDictionary(PdfNames.Parent);
+            for (int depth = 0; node is not null && depth <= 64; depth++)
+            {
+                if (node.ContainsKey(key))
+                    return true;
+
+                node = node.GetDictionary(PdfNames.Parent);
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -23,6 +23,9 @@ public sealed partial class PdfDocument : IPdfResolver, IDisposable
     private readonly HashSet<int> _changed = [];
     private readonly List<Fonts.EmbeddedTrueTypeFont> _embeddedFonts = [];
     private IReadOnlyList<Tagging.PdfStructureNode>? _structure;
+
+    // The pages as the file lists them, as long as its page tree is sound and still in place.
+    private PdfObjectId[]? _loadedPageTree;
     private int _nextNumber = 1;
     private bool _disposed;
 
@@ -119,7 +122,8 @@ public sealed partial class PdfDocument : IPdfResolver, IDisposable
             throw new PdfFormatException("The document catalog has no usable Pages tree.");
 
         PageTreeRoot = pageTreeRoot ?? BuildEmptyPageTree();
-        List<PdfPage> loadedPages = PageTreeWalker.Collect(this, Catalog, Diagnostics);
+        List<PdfPage> loadedPages = PageTreeWalker.Collect(this, Catalog, Diagnostics, out bool sound);
+        _loadedPageTree = sound ? [.. loadedPages.Select(page => page.Id)] : null;
         reader.ValidateProtectedLinearizedPages(loadedPages);
         Pages = new PdfPageCollection(this, loadedPages);
     }

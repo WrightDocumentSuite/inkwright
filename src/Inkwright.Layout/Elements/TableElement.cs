@@ -195,7 +195,7 @@ public sealed class TableElement : LayoutElement
         bool[] finished = _finished ?? new bool[row.Cells.Count];
         bool open = false;
 
-        for (int i = 0; i < row.Cells.Count && i < columns; i++)
+        for (int i = 0, column = 0; i < row.Cells.Count && column < columns; column += row.Spans[i], i++)
         {
             finished[i] |= !row.Cells[i].HasMoreContent || row.Cells[i].CutsAtOwnHeight(room - CellPadding.Vertical);
             open |= !finished[i];
@@ -225,12 +225,12 @@ public sealed class TableElement : LayoutElement
         double room = Math.Max(0, availableHeight - CellPadding.Vertical);
         bool ends = true;
 
-        for (int i = 0; i < row.Cells.Count && i < widths.Length; i++)
+        for (int i = 0, column = 0; i < row.Cells.Count && column < widths.Length; column += row.Spans[i], i++)
         {
             if (finished is not null && finished[i])
                 continue;
 
-            double width = SpanWidth(widths, i, row.Spans[i]) - CellPadding.Horizontal;
+            double width = SpanWidth(widths, column, row.Spans[i]) - CellPadding.Horizontal;
             SpacePlan plan = row.Cells[i].Measure(new LayoutSize(Math.Max(0, width), room), context);
 
             if (plan.Kind == SpacePlanKind.Wrap)
@@ -254,9 +254,9 @@ public sealed class TableElement : LayoutElement
             canvas.FillRectangle(0, top, widths.Sum(), height, background);
 
         double x = 0;
-        for (int i = 0; i < row.Cells.Count && i < widths.Length; i++)
+        for (int i = 0, column = 0; i < row.Cells.Count && column < widths.Length; column += row.Spans[i], i++)
         {
-            double width = SpanWidth(widths, i, row.Spans[i]);
+            double width = SpanWidth(widths, column, row.Spans[i]);
             var size = new LayoutSize(
                 Math.Max(0, width - CellPadding.Horizontal),
                 Math.Max(0, height - CellPadding.Vertical));
@@ -289,10 +289,10 @@ public sealed class TableElement : LayoutElement
         }
     }
 
-    private static double SpanWidth(double[] widths, int index, int span)
+    private static double SpanWidth(double[] widths, int column, int span)
     {
         double total = 0;
-        for (int i = index; i < index + Math.Max(1, span) && i < widths.Length; i++)
+        for (int i = column; i < column + span && i < widths.Length; i++)
             total += widths[i];
 
         return total;
@@ -353,7 +353,7 @@ public sealed class TableRow
     /// <summary>The least height the row may take, in points.</summary>
     public double MinHeight { get; set; }
 
-    /// <summary>Appends a cell.</summary>
+    /// <summary>Appends a cell. One that starts past the last column of the table is left out.</summary>
     /// <param name="columnSpan">How many columns the cell covers.</param>
     public Container AddCell(int columnSpan = 1)
     {

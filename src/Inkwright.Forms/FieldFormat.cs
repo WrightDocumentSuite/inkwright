@@ -401,10 +401,23 @@ public sealed partial record FieldFormat
         string trimmed = text.Trim();
 
         if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' && trimmed[^1] == trimmed[0])
-            return trimmed[1..^1];
+            return JavaScriptEscape().Replace(trimmed[1..^1], ReadEscape);
 
         return trimmed;
     }
+
+    private static string ReadEscape(Match escape) => escape.Value[1] switch
+    {
+        'u' or 'x' when escape.Length > 2 =>
+            ((char)int.Parse(escape.ValueSpan[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString(),
+        't' => "\t",
+        'n' => "\n",
+        'r' => "\r",
+        char other => other.ToString(),
+    };
+
+    [GeneratedRegex(@"\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|.)", RegexOptions.Singleline)]
+    private static partial Regex JavaScriptEscape();
 
     private static string Pick(string[] pictures, string index)
     {

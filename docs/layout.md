@@ -75,6 +75,16 @@ Lines break greedily at points where wrapping is allowed: spaces, hyphens, slash
 boundaries. A word that does not fit whole is split character by character. Justification stretches
 gaps between words and never the words themselves; the last line of a paragraph stays ragged.
 
+Some places look like a break and are none:
+
+- **No-break spaces** (U+00A0, U+202F and the digit-wide U+2007) keep `10 000 €` or `Mr. Smith` on one
+  line. When no line is wide enough for the whole, it breaks at these spaces after all.
+- **A hyphen, dash or slash at the start of a word** belongs to what follows: `-5` and `--output` stay
+  whole. Inside a word the line may end after it.
+- **A change of style inside a word.** `text.Span("Ink").Span("wright", bold)` is one word.
+
+There is no hyphenation, and no rule that keeps CJK punctuation from the start of a line.
+
 Style is an immutable record, so inheritance is free and identical styles compare by value. One text
 object is emitted per line, and consecutive fragments of the same style are merged into one show
 operator: a page with a hundred-word paragraph contains a few operators, not six hundred.
@@ -134,6 +144,10 @@ container.Table(table =>
 });
 ```
 
+A cell with a column span takes the width of all the columns it covers, and the next cell starts after
+them. Cells of a row that start beyond the last column are left out, so check the spans when a value
+is missing from the output.
+
 Header rows repeat at the top of every page the table occupies. Their state is reset before each
 page — otherwise the repeat would come out empty because text in a cell remembers how much it already
 drew.
@@ -171,6 +185,12 @@ Container
 ```
 
 The name in the trace comes from `DebugName` when set; otherwise from the element type.
+
+Two more cases throw `LayoutException` instead of handing over a report with something missing:
+
+- A page header or footer that does not fit on the page.
+- A section that is not over after 20,000 pages. Nearly always an element never finishes; for a report
+  that really is that long, use several sections, because each is counted on its own.
 
 ## Custom Drawing
 

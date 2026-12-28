@@ -9,19 +9,47 @@ namespace Inkwright.Text;
 /// </summary>
 internal static class TextLayoutAnalyzer
 {
-    internal static TextPageLayout Analyze(PdfRectangle pageBounds, IReadOnlyList<PdfLetter> letters)
+    /// <summary>
+    /// Finds the lines of a page in reading order. Text that runs in another direction than most of
+    /// it is a layout of its own, which follows with column numbers of its own; its lines are placed
+    /// where they would stand if the page were turned to read them.
+    /// </summary>
+    /// <param name="pageBounds">The page, or nothing for the area the letters take.</param>
+    /// <param name="letters">The letters to arrange.</param>
+    internal static TextPageLayout Analyze(PdfRectangle? pageBounds, IReadOnlyList<PdfLetter> letters)
     {
         if (letters.Count == 0)
             return new TextPageLayout([], null);
 
-        List<PhysicalRow> rows = BuildRows(letters);
-        TextGutter? gutter = DetectGutter(pageBounds, rows);
-        List<TextLayoutLine> lines = BuildLines(rows, gutter);
-        return new TextPageLayout(Order(lines, gutter), gutter);
+        List<TextDirection> directions = TextDirection.Split(letters);
+        TextPageLayout main = Analyze(directions[0], pageBounds, firstColumn: 0);
+        return directions.Count == 1
+            ? main
+            : new TextPageLayout(
+                [.. main.Lines, .. directions.Skip(1).SelectMany(
+                    (direction, index) => Analyze(direction, pageBounds, (index + 1) * ColumnNumbers).Lines)],
+                main.Gutter);
+    }
+
+    // A line has column -1, 0 or 1 within the text of its own direction.
+    private const int ColumnNumbers = 3;
+
+    private static TextPageLayout Analyze(TextDirection direction, PdfRectangle? pageBounds, int firstColumn)
+    {
+        PdfRectangle bounds = pageBounds is { } page
+            ? direction.Turn(page)
+            : direction.Upright.Select(letter => letter.Bounds).Aggregate((left, right) => left.Union(right));
+
+        List<PhysicalRow> rows = BuildRows(direction.Upright);
+        TextGutter? gutter = DetectGutter(bounds, rows);
+        IReadOnlyList<TextLayoutLine> lines = Order(BuildLines(rows, gutter), gutter);
+        return new TextPageLayout(
+            firstColumn == 0 ? lines : [.. lines.Select(line => new TextLayoutLine(line.Cells, line.Column + firstColumn))],
+            gutter);
     }
 
     internal static string Compose(
-        PdfRectangle pageBounds,
+        PdfRectangle? pageBounds,
         IReadOnlyList<PdfLetter> letters,
         bool resolveBidirectional)
     {
@@ -39,12 +67,19 @@ internal static class TextLayoutAnalyzer
 
     internal static List<PdfLetter> Reorder(PdfRectangle pageBounds, IReadOnlyList<PdfLetter> letters)
     {
-        TextPageLayout layout = Analyze(pageBounds, letters);
         var ordered = new List<PdfLetter>(letters.Count);
-        foreach (TextLayoutLine line in layout.Lines)
+        foreach (TextDirection direction in TextDirection.Split(letters))
         {
-            foreach (TextLayoutCell cell in line.Cells)
-                ordered.AddRange(cell.Letters);
+            // The layout holds the turned letters; each stands for the one it was made from.
+            var original = new Dictionary<PdfLetter, PdfLetter>(direction.Letters.Count);
+            for (int i = 0; i < direction.Letters.Count; i++)
+                original.TryAdd(direction.Upright[i], direction.Letters[i]);
+
+            foreach (TextLayoutLine line in Analyze(direction, pageBounds, firstColumn: 0).Lines)
+            {
+                foreach (TextLayoutCell cell in line.Cells)
+                    ordered.AddRange(cell.Letters.Select(letter => original[letter]));
+            }
         }
 
         return ordered;

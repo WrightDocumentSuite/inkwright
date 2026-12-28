@@ -39,15 +39,22 @@ public sealed record PdfFieldLock
     /// <summary>The field names the action applies to; empty when the action is <c>All</c>.</summary>
     public IReadOnlyList<string> Fields { get; }
 
-    /// <summary>Whether the lock freezes the field with the given fully qualified name.</summary>
+    /// <summary>
+    /// Whether the lock freezes the field with the given fully qualified name. The name of a group
+    /// stands for every field in it: <c>customer</c> also means <c>customer.total</c>.
+    /// </summary>
     /// <param name="fieldName">The fully qualified field name to test.</param>
     public bool IsFieldLocked(string fieldName) => Action switch
     {
         "All" => true,
-        "Include" => Fields.Contains(fieldName, StringComparer.Ordinal),
-        "Exclude" => !Fields.Contains(fieldName, StringComparer.Ordinal),
+        "Include" => Names(fieldName),
+        "Exclude" => !Names(fieldName),
         _ => false,
     };
+
+    private bool Names(string fieldName) => Fields.Any(name =>
+        fieldName.StartsWith(name, StringComparison.Ordinal) &&
+        (fieldName.Length == name.Length || fieldName[name.Length] == '.'));
 
     /// <summary>
     /// The change permission this lock also imposes on the whole document (PDF 2.0, the <c>P</c>

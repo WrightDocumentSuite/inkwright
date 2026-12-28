@@ -142,7 +142,14 @@ must stay dangling; otherwise an object we put there silently becomes what that 
 
 **The page tree** is flattened into a flat list; inherited attributes (`Resources`, `MediaBox`,
 `CropBox`, `Rotate`) are pushed down into each page on load, so the page dictionary is self-contained
-afterward. Saving writes a single `/Pages` node with all `/Kids`.
+afterward. Saving keeps the tree of the file while the same pages stand in the same order and the tree
+had no faults. Every page names its parent, so rebuilding a nested tree writes every page again: a new
+title in a file of 600 pages took 603 objects instead of two.
+
+When pages were added, removed or moved, saving writes a single `/Pages` node with all `/Kids`. The
+inheritable attributes of that node stay on it, because pages an incremental save does not write again
+may still depend on them. A page that has no value of its own where the node has one gets it written
+out; otherwise an added page would be turned or cropped like the old ones.
 
 **Content** is parsed data-oriented: one flat operand array plus a list of triples
 `(operator, offset, count)`. No object is allocated per operator, so a page with a hundred thousand
@@ -212,8 +219,11 @@ reason to discard an image we cannot reproduce. Details in [annotations.md](anno
   are present: document timestamp (§12.8.5), validation data storage (§12.8.4), DocMDP certification
   signatures and FieldMDP field lock (§12.8.2). The library does not fetch OCSP/CRL — it accepts
   ready-made blobs pre-validated by the application, because trust policy is not the format's job.
-  The verifier checks cryptographic integrity and TSA tokens, but not chain trust or whether subsequent
-  changes are allowed under DocMDP.
+  The verifier checks cryptographic integrity, TSA tokens and whether later changes were allowed, but
+  not chain trust. For the changes it opens the signed revision as a document of its own and compares
+  the two object graphs (`PdfRevisionComparer`): everything has to be equal except what is let through
+  by name. A list of forbidden changes would miss the ones nobody listed. The rules are in
+  [signing.md](signing.md#verification).
 - Integrity protection (ISO/TS 32004) is read, verified, and written — as a separate token in the
   trailer or a signature attribute. Salt is derived once at encryption and cannot be added later.
 - JBIG2 is fully decoded except for extended templates with twelve adaptive pixels. Symbol

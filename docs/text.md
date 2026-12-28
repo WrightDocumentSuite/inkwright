@@ -133,6 +133,18 @@ outline is intentionally not attempted.
 `TextExtractor.Compose` groups letters into lines by baseline and inserts a space where the gap is
 wider than roughly one-fifth of the point size.
 
+### Turned Text
+
+Text set sideways or at an angle is read along its own baseline: a wide table printed on its side, the
+label of a vertical axis, a stamp across the page. Letters whose baselines run within 5 degrees of each
+other belong together, because the recognised text under a scan leans a little differently on each line.
+The direction most letters of the page share comes first, and the other directions follow, each in
+lines of its own. `InferReadingOrder`, `ExtractTables` and Markdown export work the same way on such pages.
+
+`PdfLetter.Origin` and `Angle` tell where a glyph stands. `Bounds` is the upright box around the turned
+glyph and `End` the point where the next glyph on its baseline starts, so do not take `Bounds.Width` for
+the advance; that is `Width`.
+
 ### Optional Extraction Behavior
 
 ```csharp

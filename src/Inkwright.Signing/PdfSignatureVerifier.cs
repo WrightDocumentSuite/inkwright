@@ -1,9 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using Inkwright.Cos;
 using Inkwright.Forms;
+using Inkwright.Syntax;
 
 namespace Inkwright.Signing;
 
@@ -54,15 +56,16 @@ public sealed record PdfSignatureInfo(
     public PdfFieldLock? FieldLock { get; init; }
 
     /// <summary>
-    /// Whether incremental revisions appended after this signature comply with the <c>DocMDP</c>
-    /// certification permissions and <c>FieldMDP</c> locks in force when it was signed.
+    /// Whether everything that was appended after this signature was allowed: by the <c>DocMDP</c>
+    /// level and the <c>FieldMDP</c> lock in force when it was made, or, when nothing was certified,
+    /// by what every signature implies. Then filling in, signing and commenting are allowed, and
+    /// changes to the document itself are not.
     /// </summary>
     public bool AreSubsequentChangesPermitted => ModificationViolations.Count == 0;
 
     /// <summary>
-    /// Any <c>DocMDP</c> or <c>FieldMDP</c> violations introduced by incremental revisions after
-    /// this signature was applied. Empty when the signature covers the whole file or all subsequent
-    /// incremental updates are permitted.
+    /// The changes made after this signature that were not allowed, one sentence each. Empty when the
+    /// signature covers the whole file or everything appended after it was allowed.
     /// </summary>
     public IReadOnlyList<string> ModificationViolations { get; init; } = [];
 }
@@ -124,40 +127,41 @@ public static class PdfSignatureVerifier
         PdfDictionary signature,
         byte[] file)
     {
-        DateTimeOffset? signingTime = PdfDate.TryParse(signature.GetTextString(PdfName.Get("M")), out DateTimeOffset moment)
-            ? moment
-            : null;
-
-        string? reason = signature.GetTextString(PdfName.Get("Reason"));
-
         if (signature.GetArray(PdfName.Get("ByteRange")) is not { } ranges)
-            return new PdfSignatureInfo(fieldName, false, false, null, signingTime, null, reason, "The signature has no byte range.");
+        {
+            return new PdfSignatureInfo(
+                fieldName, false, false, null, ReadDate(signature), null, ReadReason(signature), "The signature has no byte range.");
+        }
 
         if (!TryCollectCoveredBytes(ranges, file, out byte[] covered, out List<(long Offset, long Length)> parts,
                 out string? rangeProblem))
         {
-            return new PdfSignatureInfo(fieldName, false, false, null, signingTime, null, reason, rangeProblem);
+            return new PdfSignatureInfo(
+                fieldName, false, false, null, ReadDate(signature), null, ReadReason(signature), rangeProblem);
         }
 
-        bool coversEverything = CoversEverythingButContents(parts, file);
-        PdfCertificationLevel? certificationLevel = ReadCertificationLevel(signature);
-        PdfFieldLock? fieldLock = PdfModificationVerifier.ReadFieldLock(fieldDictionary, signature);
-        IReadOnlyList<string> violations = coversEverything
-            ? []
-            : PdfModificationVerifier.AnalyzeSubsequentChanges(
-                fieldName,
-                certificationLevel,
-                fieldLock,
-                parts,
-                file,
-                document);
+        // From here on the signature is what the signed revision says it is.
+        PdfModificationVerifier.SignedState state = PdfModificationVerifier.Analyze(
+            document, file, fieldName, fieldDictionary, signature, parts);
+        bool coversEverything = state.Coverage == PdfSignatureCoverage.WholeDocument;
+        signature = state.Signature;
+        PdfCertificationLevel? certificationLevel = state.CertificationLevel;
+        PdfFieldLock? fieldLock = state.FieldLock;
+        IReadOnlyList<string> violations = state.Violations;
+        DateTimeOffset? signingTime = ReadDate(signature);
+        string? reason = ReadReason(signature);
 
         ReadOnlySpan<byte> contents = signature.Get(PdfName.Get("Contents")).AsStringBytes;
         if (contents.IsEmpty)
             return new PdfSignatureInfo(fieldName, false, coversEverything, null, signingTime, null, reason, "The signature is empty.");
 
         if (IsDocumentTimestamp(signature))
-            return CheckDocumentTimestamp(fieldName, covered, coversEverything, ReadEncodedValue(contents));
+        {
+            return CheckDocumentTimestamp(fieldName, covered, coversEverything, contents) with
+            {
+                ModificationViolations = violations,
+            };
+        }
 
         try
         {
@@ -223,13 +227,23 @@ public static class PdfSignatureVerifier
                 ModificationViolations = violations,
             };
         }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException or AsnContentException)
         {
-            return new PdfSignatureInfo(fieldName, false, coversEverything, null, signingTime, null, reason, ex.Message);
+            return new PdfSignatureInfo(fieldName, false, coversEverything, null, signingTime, null, reason, ex.Message)
+            {
+                CertificationLevel = certificationLevel,
+                FieldLock = fieldLock,
+                ModificationViolations = violations,
+            };
         }
     }
 
-    private static bool IsDocumentTimestamp(PdfDictionary signature) =>
+    private static DateTimeOffset? ReadDate(PdfDictionary signature) =>
+        PdfDate.TryParse(signature.GetTextString(PdfName.Get("M")), out DateTimeOffset moment) ? moment : null;
+
+    private static string? ReadReason(PdfDictionary signature) => signature.GetTextString(PdfName.Get("Reason"));
+
+    internal static bool IsDocumentTimestamp(PdfDictionary signature) =>
         signature.GetName(PdfName.Get("SubFilter"))?.Value == "ETSI.RFC3161" ||
         signature.GetName(PdfName.Get("Type"))?.Value == "DocTimeStamp";
 
@@ -239,9 +253,9 @@ public static class PdfSignatureVerifier
     /// platform checks along with the timestamping key usage of the authority's certificate.
     /// </summary>
     private static PdfSignatureInfo CheckDocumentTimestamp(
-        string fieldName, byte[] covered, bool coversEverything, byte[] encoded)
+        string fieldName, byte[] covered, bool coversEverything, ReadOnlySpan<byte> contents)
     {
-        if (!Rfc3161TimestampToken.TryDecode(encoded, out Rfc3161TimestampToken? token, out _) || token is null)
+        if (!TryDecodeToken(contents, out Rfc3161TimestampToken? token))
         {
             return new PdfSignatureInfo(fieldName, false, coversEverything, null, null, null, null,
                 "The timestamp token could not be decoded.")
@@ -266,6 +280,19 @@ public static class PdfSignatureVerifier
             IsDocumentTimestamp = true,
             TimestampIntact = intact,
         };
+    }
+
+    private static bool TryDecodeToken(ReadOnlySpan<byte> contents, [NotNullWhen(true)] out Rfc3161TimestampToken? token)
+    {
+        try
+        {
+            return Rfc3161TimestampToken.TryDecode(ReadEncodedValue(contents), out token, out _) && token is not null;
+        }
+        catch (AsnContentException)
+        {
+            token = null;
+            return false;
+        }
     }
 
     /// <summary>
@@ -303,7 +330,7 @@ public static class PdfSignatureVerifier
         }
     }
 
-    private static PdfCertificationLevel? ReadCertificationLevel(PdfDictionary signature)
+    internal static PdfCertificationLevel? ReadCertificationLevel(PdfDictionary signature)
     {
         if (signature.GetArray(PdfName.Get("Reference")) is not { } references)
             return null;
@@ -462,36 +489,66 @@ public static class PdfSignatureVerifier
         return true;
     }
 
-    private static bool CoversEverythingButContents(
+    /// <summary>
+    /// Works out what the covered parts leave out. The only gap allowed is the value of the
+    /// signature itself: anything else in there could be changed without the signature noticing.
+    /// </summary>
+    internal static PdfSignatureCoverage FindCoverage(
         IReadOnlyList<(long Offset, long Length)> parts,
         ReadOnlySpan<byte> file)
     {
         if (parts.Count != 2 || parts[0].Offset != 0)
-            return false;
+            return PdfSignatureCoverage.LeavesOutMore;
 
         long firstEnd = parts[0].Length;
-        long secondEnd = parts[1].Offset + parts[1].Length;
-        if (firstEnd >= parts[1].Offset || secondEnd != file.Length ||
-            firstEnd > int.MaxValue || parts[1].Offset > int.MaxValue)
-        {
+        if (firstEnd >= parts[1].Offset || firstEnd > int.MaxValue || parts[1].Offset > int.MaxValue)
+            return PdfSignatureCoverage.LeavesOutMore;
+
+        if (!IsOneString(file[(int)firstEnd..(int)parts[1].Offset]))
+            return PdfSignatureCoverage.LeavesOutMore;
+
+        return parts[1].Offset + parts[1].Length == file.Length
+            ? PdfSignatureCoverage.WholeDocument
+            : PdfSignatureCoverage.EarlierRevision;
+    }
+
+    /// <summary>
+    /// Whether the gap between the two parts holds the value of this signature. Where the string
+    /// stands does not matter: a comment may come before it, or the entry may refer to it.
+    /// </summary>
+    internal static bool LeavesOutOnlyItsValue(
+        PdfDictionary signature,
+        IReadOnlyList<(long Offset, long Length)> parts,
+        ReadOnlySpan<byte> file)
+    {
+        var lexer = new PdfLexer(file[(int)parts[0].Length..(int)parts[1].Offset]);
+        return lexer.Read() is PdfTokenType.HexString or PdfTokenType.LiteralString &&
+            signature.Get(PdfName.Get("Contents")).AsStringBytes.SequenceEqual(lexer.StringValue());
+    }
+
+    /// <summary>Whether the bytes are one string from the first to the last, with nothing after its end.</summary>
+    private static bool IsOneString(ReadOnlySpan<byte> gap)
+    {
+        if (gap.Length < 2)
             return false;
+
+        if (gap[0] == (byte)'<' && gap[^1] == (byte)'>')
+            return gap[1..^1].IndexOfAnyExcept("0123456789abcdefABCDEF \t\r\n\f\0"u8) < 0;
+
+        if (gap[0] != (byte)'(')
+            return false;
+
+        int open = 0;
+        for (int i = 0; i < gap.Length; i++)
+        {
+            if (gap[i] == (byte)'\\')
+                i++;
+            else if (gap[i] == (byte)'(')
+                open++;
+            else if (gap[i] == (byte)')' && --open == 0)
+                return i == gap.Length - 1;
         }
 
-        int start = (int)firstEnd;
-        int end = (int)parts[1].Offset;
-        ReadOnlySpan<byte> gap = file[start..end];
-        bool stringValue = gap.Length >= 2 &&
-            ((gap[0] == (byte)'<' && gap[^1] == (byte)'>' && gap[1] != (byte)'<') ||
-             (gap[0] == (byte)'(' && gap[^1] == (byte)')'));
-        if (!stringValue)
-            return false;
-
-        int at = start - 1;
-        while (at >= 0 && file[at] is 0 or 9 or 10 or 12 or 13 or 32)
-            at--;
-
-        ReadOnlySpan<byte> key = "/Contents"u8;
-        int keyStart = at - key.Length + 1;
-        return keyStart >= 0 && file.Slice(keyStart, key.Length).SequenceEqual(key);
+        return false;
     }
 }

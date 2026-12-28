@@ -11,6 +11,7 @@ namespace Inkwright.Layout;
 /// </summary>
 public sealed class Report
 {
+    /// <summary>The most pages one section may take; content that never ends has to stop somewhere.</summary>
     private const int MaxPages = 20_000;
 
     private readonly List<ReportSection> _sections = [];
@@ -147,8 +148,19 @@ public sealed class Report
         PageContext pages = context.Pages;
         int count = 0;
 
-        while (count < MaxPages)
+        while (true)
         {
+            // Handing over what fitted would look like a complete report.
+            if (count == MaxPages)
+            {
+                throw new LayoutException(
+                    $"The section is not over after {MaxPages} pages, the most a section may take. " +
+                    "Divide longer content into several sections; each is counted on its own.")
+                {
+                    ElementTrace = Trace(section.Content, 0),
+                };
+            }
+
             count++;
             pages.CurrentPage = count;
             pages.ContentStartedOnPage = false;
@@ -225,8 +237,8 @@ public sealed class Report
         section.Footer.Reset();
 
         var full = new LayoutSize(width, height);
-        double headerHeight = Height(section.Header.Measure(full, context));
-        double footerHeight = Height(section.Footer.Measure(full, context));
+        double headerHeight = Height(section.Header, "header", full, context);
+        double footerHeight = Height(section.Footer, "footer", full, context);
         double contentHeight = height - headerHeight - footerHeight;
 
         if (contentHeight <= 0)
@@ -279,7 +291,18 @@ public sealed class Report
         return plan.DrawsSomething;
     }
 
-    private static double Height(SpacePlan plan) => plan.Kind == SpacePlanKind.Wrap ? 0 : plan.Height;
+    /// <summary>The height a header or a footer takes. One that fits on no page is an error, not a page without it.</summary>
+    private static double Height(Container container, string name, LayoutSize page, LayoutContext context)
+    {
+        SpacePlan plan = container.Measure(page, context);
+        if (plan.Kind != SpacePlanKind.Wrap)
+            return plan.Height;
+
+        throw new LayoutException($"The {name} does not fit on the page: {plan.Reason}.")
+        {
+            ElementTrace = Trace(container, 0),
+        };
+    }
 
     private static string Trace(LayoutElement element, int depth)
     {

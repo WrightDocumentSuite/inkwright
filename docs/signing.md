@@ -204,7 +204,7 @@ byte[] signed = PdfSigner.Sign(document, new PdfSignatureOptions
 });
 ```
 
-The set is written twice, as the standard requires: in the field's `/Lock` dictionary and is duplicated in the signature's `FieldMDP` transform parameters — because all byte-range signature values must be direct objects and cannot refer to `/Lock` indirectly.
+The name of a group stands for every field in it: `Include("customer")` freezes both. The set is written twice, as the standard requires: in the field's `/Lock` dictionary and is duplicated in the signature's `FieldMDP` transform parameters — because all byte-range signature values must be direct objects and cannot refer to `/Lock` indirectly.
 
 ## Signing an Encrypted Document
 
@@ -280,7 +280,7 @@ foreach (PdfSignatureInfo signature in PdfSignatureVerifier.VerifyFile("contract
 
 Verification answers two questions separately: whether the covered bytes changed and whether they cover the entire file. A cryptographically perfect signature over the first half of a file is worth nothing, and merging these answers into one flag would hide that.
 
-`ByteRange` is checked structurally first: an even number of pairs, bounds inside the file, strict order without overlap. `CoversWholeDocument` becomes true only for two segments from byte zero to the exact end of the file, when the only gap matches exactly the string value of `/Contents`; arbitrary four bytes after the range no longer count as an acceptable gap.
+`ByteRange` is checked structurally first: an even number of pairs, bounds inside the file, strict order without overlap. `CoversWholeDocument` becomes true only for two segments from byte zero to the exact end of the file, when the only gap is one string that holds exactly the value of `/Contents`. Where that string stands does not matter: a comment may come before it, or the entry may refer to it.
 
 When a document is signed twice, the first signature honestly reports that it no longer covers the whole file, and remains intact.
 
@@ -288,13 +288,33 @@ When a document is signed twice, the first signature honestly reports that it no
 
 `IsIntact` and `AreSubsequentChangesPermitted` answer different questions, and neither implies the other. `IsIntact` says the signed bytes still match the signature; it stays true when later revisions change the document, because those revisions are outside the signed range. `AreSubsequentChangesPermitted` says whether those later revisions stayed within what the signature allows. Check both, plus `CoversWholeDocument` when the document must be exactly what was signed. `IsValid` requires the signature to cover the whole file, so it is false for any document with later revisions, permitted or not.
 
-When incremental updates follow a signature (`CoversWholeDocument == false`), the verifier compares the signed revision snapshot against the final document and populates `AreSubsequentChangesPermitted` and `ModificationViolations`:
+When updates follow a signature (`CoversWholeDocument == false`), the verifier compares the revision that was signed with the document as it is now. It starts from the assumption that everything has to be the same and lets through only what the rules allow, so a kind of change nobody thought of is reported rather than missed. Everything about the signature itself, its level and its lock included, is read from the signed revision: an update can write the signature dictionary again without the entry that forbids changes, and not one signed byte notices.
 
-- **`DocMDP` (§12.8.2.2)**:
-  - At every level the comparison covers the page's effective resource graph, not only its content stream: a Form XObject, image, font or transparency resource changed behind an unchanged content stream is a violation.
-  - `NoChanges` (`P = 1`): any subsequent modification (other than a pure document timestamp or `/DSS` store) is reported as a violation.
-  - `FormFilling` (`P = 2`): page tree changes (page count, page content streams, resources, media/crop boxes, rotation) and non-widget annotation additions/removals/modifications are reported as violations, while filling existing form fields and signing are permitted.
-  - `FormFillingAndAnnotations` (`P = 3`): page tree and page content/resource modifications are reported as violations, while form filling and annotation updates are permitted.
-- **`FieldMDP` (§12.8.2.4)**: if a signature locks all fields (`PdfFieldLockAction.All`), an explicit list (`Include`), or all except a list (`Exclude`), any subsequent change to a locked field's `/V`, `/DV`, or `/Opt` in a later revision sets `AreSubsequentChangesPermitted = false` and names the modified field in `ModificationViolations`.
+| After the signature | `NoChanges` (`P = 1`) | `FormFilling` (`P = 2`) | `FormFillingAndAnnotations` (`P = 3`) | Not certified |
+|---|---|---|---|---|
+| Validation data (`/DSS`), document timestamp nobody sees | yes | yes | yes | yes |
+| Filling fields, signing | no | yes | yes | yes |
+| Comments added, edited or removed | no | no | yes | yes |
+| An empty signature field for the next person | no | no | no | yes |
+| Pages, resources, scripts, layers, outline, tags, title, new text fields, a widget without a field | no | no | no | no |
+
+The level in force is the strictest of three: that of the signature, that of the certification already in the document when it was signed, and the `P` of the field's `/Lock`.
+
+**An ordinary approval signature has rules too.** The standard gives it none, but its reader expects that people go on filling in and signing *this* document, and other verifiers hold it to the same. So a page replaced after an approval signature is reported, in words of its own: `changed after signing` instead of `after certification`.
+
+A few rules worth knowing:
+
+- **A field may get another look only if it still shows its value.** Programs that fill in one field often draw all of them again, so a new `/AP` is not a violation by itself. The text in it has to be the value of the field, or what the field showed before.
+- **A locked field is frozen as a whole**, not only its value: its look, its place, its default value and what it inherits. `PdfFieldLock.Include("customer")` freezes `customer.name` and every other field in the group; `Exclude("customer")` leaves the whole group free.
+- **Fields are recognised by object number**, because two fields can share a name.
+- **Tags may follow what was added.** A new signature or comment may bring its own structure elements. The elements that were there have to stay as they were.
+- **The signature may leave out only its own value.** `CoversWholeDocument` is false, and the changes are not permitted, when the gap in `/ByteRange` holds anything else.
+
+What the verifier does not tell you:
+
+- Metadata (XMP), the version, `/Extensions`, the modification date and the producer may change at any level and are not reported.
+- When a value was changed, its look is not checked against the new value.
+- A visible signature or a comment that the level allows may cover something on the page.
+- A signature is checked only while the document has a form that leads to it. An update that removes the form leaves `Verify` with an empty list, so an application that expects a signature must treat an empty list as a failure.
 
 The library does not verify trust in the chain: which roots to trust is application policy, not format policy.

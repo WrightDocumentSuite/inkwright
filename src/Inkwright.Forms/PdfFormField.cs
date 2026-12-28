@@ -96,6 +96,14 @@ public sealed class PdfFormField
     /// <summary>Whether a text field hides what is typed into it.</summary>
     public bool IsPassword => Type == PdfFieldType.Text && (Flags & (1 << 13)) != 0;
 
+    /// <summary>
+    /// Whether every letter has a cell of its own. The flag counts only with a length limit and
+    /// without the kinds of field it does not go with (Table 231). The limit comes from the file and
+    /// says how many cells are drawn, so one that no page could show is not taken at its word.
+    /// </summary>
+    internal bool IsComb => Type == PdfFieldType.Text && MaxLength is > 0 and <= 1000 &&
+        (Flags & (1 << 24)) != 0 && (Flags & ((1 << 12) | (1 << 13) | (1 << 20))) == 0;
+
     /// <summary>The most characters a text field accepts, or zero when it is unlimited.</summary>
     public int MaxLength => (int)InheritedInteger(PdfName.Get("MaxLen"));
 
@@ -103,28 +111,7 @@ public sealed class PdfFormField
     public string? ToolTip => Dictionary.GetTextString(PdfName.Get("TU"));
 
     /// <summary>The options a list or combo box offers.</summary>
-    public IReadOnlyList<string> Options
-    {
-        get
-        {
-            List<string> options = [];
-            if (Inherited(PdfName.Get("Opt")).AsArray is not { } array)
-                return options;
-
-            for (int i = 0; i < array.Count; i++)
-            {
-                PdfValue entry = array.Get(i);
-
-                // An option is either a string or a pair of export value and display text.
-                if (entry.AsArray is { Count: >= 2 } pair)
-                    options.Add(pair.Get(1).AsTextString ?? string.Empty);
-                else if (entry.AsTextString is { } text)
-                    options.Add(text);
-            }
-
-            return options;
-        }
-    }
+    public IReadOnlyList<string> Options => [.. OptionEntries().Select(option => option.Label)];
 
     /// <summary>The states a check box or radio button can take, besides <c>Off</c>.</summary>
     public IReadOnlyList<string> OnStates
@@ -212,7 +199,48 @@ public sealed class PdfFormField
     /// The value as a viewer would show it: the stored value put through the field's format. A
     /// total stored as <c>1234.5</c> reads back as <c>$1,234.50</c> when the field says so.
     /// </summary>
-    public string DisplayValue => IsPassword ? string.Empty : Format.Apply(Value);
+    public string DisplayValue => Displayed(Value);
+
+    /// <summary>What a viewer would show for a value, which for an option of a list is its label.</summary>
+    internal string Displayed(string? value) => IsPassword ? string.Empty : Format.Apply(LabelOf(value));
+
+    /// <summary>The values a list has selected. More than one is possible where the field allows it.</summary>
+    internal IReadOnlyList<string> SelectedValues => Inherited(PdfName.Get("V")).AsArray is { } several
+        ? [.. Enumerable.Range(0, several.Count).Select(several.Get).Select(value => value.AsTextString).OfType<string>()]
+        : Value is { } single ? [single] : [];
+
+    /// <summary>The options as they are stored and as they are shown; for a plain string both are the same.</summary>
+    internal IEnumerable<(string Value, string Label)> OptionEntries()
+    {
+        if (Inherited(PdfName.Get("Opt")).AsArray is not { } options)
+            yield break;
+
+        for (int i = 0; i < options.Count; i++)
+        {
+            PdfValue entry = options.Get(i);
+            if (entry.AsArray is { Count: >= 2 } pair)
+                yield return (pair.Get(0).AsTextString ?? string.Empty, pair.Get(1).AsTextString ?? string.Empty);
+            else if (entry.AsTextString is { } text)
+                yield return (text, text);
+        }
+    }
+
+    private string? LabelOf(string? value)
+    {
+        if (value is null || Type is not (PdfFieldType.ComboBox or PdfFieldType.ListBox))
+            return value;
+
+        foreach ((string stored, string label) in OptionEntries())
+        {
+            if (stored == value)
+                return label;
+        }
+
+        return value;
+    }
+
+    /// <summary>The value the look of the field was made for: the one it was read with, or the one last drawn.</summary>
+    internal string? DrawnValue { get; set; }
 
     /// <summary>Sets the value and regenerates the appearance so every viewer shows it.</summary>
     /// <param name="value">The new value, or <see langword="null"/> to clear the field.</param>
@@ -224,7 +252,7 @@ public sealed class PdfFormField
 
         // Resolve glyph coverage before replacing a value that already has a usable appearance.
         if (Type is PdfFieldType.Text or PdfFieldType.ComboBox or PdfFieldType.ListBox)
-            _form.AppearanceGenerator.Update(this, IsPassword ? string.Empty : Format.Apply(value));
+            _form.AppearanceGenerator.Update(this, Displayed(value), value is null ? [] : [value]);
 
         PdfName key = PdfName.Get("V");
 
@@ -252,6 +280,11 @@ public sealed class PdfFormField
             Dictionary.Set(key, PdfValue.TextString(value));
         }
 
+        // The positions of the options that were selected before (Table 233).
+        if (Type is PdfFieldType.ComboBox or PdfFieldType.ListBox)
+            Dictionary.Remove(PdfName.Get("I"));
+
+        DrawnValue = Value;
         _form.Document.MarkChanged(Id);
     }
 

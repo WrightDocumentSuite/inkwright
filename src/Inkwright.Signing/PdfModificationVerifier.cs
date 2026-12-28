@@ -1,5 +1,5 @@
-using Inkwright.Annotations;
 using Inkwright.Cos;
+using Inkwright.Diagnostics;
 using Inkwright.Forms;
 
 namespace Inkwright.Signing;
@@ -11,22 +11,15 @@ namespace Inkwright.Signing;
 /// </summary>
 internal static class PdfModificationVerifier
 {
-    private static readonly PdfName[] PageGraphKeys =
-        [PdfName.Get("Resources"), PdfName.Get("Group"), PdfName.Get("UserUnit")];
-
-    private static readonly PdfName AppearanceKey = PdfName.Get("AP");
+    private const string LeavesOutMore = "The signature leaves out more of the file than its own value.";
 
     internal static PdfFieldLock? ReadFieldLock(PdfDictionary? fieldDictionary, PdfDictionary signature)
     {
-        PdfCertificationLevel? lockPermissions = null;
-        if (fieldDictionary?.GetDictionary(PdfName.Get("Lock")) is { } lockDict)
+        PdfCertificationLevel? lockPermissions = ReadLockPermissions(fieldDictionary);
+        if (fieldDictionary?.GetDictionary(PdfName.Get("Lock")) is { } lockDict &&
+            ParseLockDictionary(lockDict, lockPermissions) is { } fromField)
         {
-            long p = lockDict.GetInteger(PdfName.Get("P"));
-            if (p is >= 1 and <= 3)
-                lockPermissions = (PdfCertificationLevel)p;
-
-            if (ParseLockDictionary(lockDict, lockPermissions) is { } fromField)
-                return fromField;
+            return fromField;
         }
 
         if (signature.GetArray(PdfName.Get("Reference")) is not { } references)
@@ -49,6 +42,15 @@ internal static class PdfModificationVerifier
 
         return null;
     }
+
+    /// <summary>
+    /// What the lock of a signature field allows in the whole document from then on (PDF 2.0). It
+    /// holds even where the lock names no field to freeze.
+    /// </summary>
+    private static PdfCertificationLevel? ReadLockPermissions(PdfDictionary? fieldDictionary) =>
+        fieldDictionary?.GetDictionary(PdfName.Get("Lock"))?.GetInteger(PdfName.Get("P")) is { } level and >= 1 and <= 3
+            ? (PdfCertificationLevel)level
+            : null;
 
     private static PdfFieldLock? ParseLockDictionary(
         PdfDictionary dictionary,
@@ -80,264 +82,172 @@ internal static class PdfModificationVerifier
         return parsed with { Permissions = permissions };
     }
 
-    internal static IReadOnlyList<string> AnalyzeSubsequentChanges(
-        string signatureFieldName,
-        PdfCertificationLevel? certificationLevel,
-        PdfFieldLock? fieldLock,
-        IReadOnlyList<(long Offset, long Length)> parts,
-        byte[] fullFile,
-        PdfDocument currentDocument)
+    /// <summary>
+    /// Reads what a signature says from the revision it covers and compares that revision with the
+    /// document as it is now. Nothing about the signature is taken from the current document: an
+    /// update can replace the signature dictionary, and with it the rules it sets, without touching
+    /// a single covered byte.
+    /// </summary>
+    /// <param name="document">The document as it is now.</param>
+    /// <param name="file">The complete file.</param>
+    /// <param name="fieldName">The field of the signature.</param>
+    /// <param name="fieldDictionary">The dictionary of that field.</param>
+    /// <param name="signature">The signature dictionary.</param>
+    /// <param name="parts">The parts of the file the signature covers.</param>
+    internal static SignedState Analyze(
+        PdfDocument document,
+        byte[] file,
+        string fieldName,
+        PdfDictionary fieldDictionary,
+        PdfDictionary signature,
+        IReadOnlyList<(long Offset, long Length)> parts)
     {
+        PdfSignatureCoverage coverage = PdfSignatureVerifier.FindCoverage(parts, file);
+        if (coverage == PdfSignatureCoverage.WholeDocument &&
+            !PdfSignatureVerifier.LeavesOutOnlyItsValue(signature, parts, file))
+        {
+            coverage = PdfSignatureCoverage.LeavesOutMore;
+        }
+
+        var current = new SignedState(
+            signature,
+            PdfSignatureVerifier.ReadCertificationLevel(signature),
+            ReadFieldLock(fieldDictionary, signature),
+            coverage,
+            []);
+
+        if (coverage == PdfSignatureCoverage.WholeDocument)
+            return current;
+
         if (parts.Count < 2)
-            return ["The signature byte range is incomplete."];
+            return current with { Violations = ["The signature byte range is incomplete."] };
+
+        if (coverage == PdfSignatureCoverage.LeavesOutMore)
+            return current with { Violations = [LeavesOutMore] };
 
         long signedEnd = parts[^1].Offset + parts[^1].Length;
-        if (signedEnd >= fullFile.Length)
-            return [];
+        if (!EndsWithEof(file.AsSpan(0, (int)signedEnd)))
+        {
+            return current with
+            {
+                Violations = ["Trailing bytes after the signature do not form a valid incremental revision."],
+            };
+        }
 
-        if (signedEnd <= 0 || signedEnd > int.MaxValue || !EndsWithEof(fullFile.AsSpan(0, (int)signedEnd)))
-            return ["Trailing bytes after the signature do not form a valid incremental revision."];
-
-        PdfDocument signedSnapshot;
+        PdfDocument revision;
         try
         {
-            signedSnapshot = PdfDocument.Load(fullFile.AsSpan(0, (int)signedEnd).ToArray());
+            revision = document.OpenRevision(file, (int)signedEnd);
         }
         catch (Exception)
         {
-            return ["The signed revision prefix could not be parsed as a valid PDF document."];
+            return current with { Violations = ["The signed revision prefix could not be parsed as a valid PDF document."] };
         }
 
-        using (signedSnapshot)
+        using (revision)
         {
-            List<string> violations = [];
-            PdfCertificationLevel? effectiveLevel = EffectiveDocMdpLevel(certificationLevel, fieldLock);
-
-            if (effectiveLevel is { } level and not PdfCertificationLevel.None)
-                CheckDocMdp(level, signedSnapshot, currentDocument, violations);
-
-            if (fieldLock is not null)
-                CheckFieldMdp(signatureFieldName, fieldLock, signedSnapshot, currentDocument, violations);
-
-            return violations;
+            try
+            {
+                return Compare(revision, document, file, fieldName, signature, parts, signedEnd) ??
+                    current with { Violations = ["The signed revision does not contain the signature."] };
+            }
+            catch (Exception exception) when (exception is PdfFormatException or PdfResourceLimitException
+                or NotSupportedException or InvalidDataException or InvalidOperationException)
+            {
+                // What cannot be read cannot be shown to be unchanged.
+                return current with { Violations = [$"The signed revision could not be compared: {exception.Message}"] };
+            }
         }
     }
 
-    private static PdfCertificationLevel? EffectiveDocMdpLevel(
-        PdfCertificationLevel? certificationLevel,
-        PdfFieldLock? fieldLock)
+    private static SignedState? Compare(
+        PdfDocument revision,
+        PdfDocument document,
+        byte[] file,
+        string fieldName,
+        PdfDictionary signature,
+        IReadOnlyList<(long Offset, long Length)> parts,
+        long signedEnd)
     {
-        PdfCertificationLevel? lockLevel = fieldLock?.Permissions;
-        if (certificationLevel is null or PdfCertificationLevel.None)
-            return lockLevel;
-        if (lockLevel is null or PdfCertificationLevel.None)
-            return certificationLevel;
+        if (FindSignature(revision, fieldName, parts) is not { } field)
+            return null;
 
-        return (PdfCertificationLevel)Math.Min((int)certificationLevel.Value, (int)lockLevel.Value);
+        PdfDictionary signed = field.Inherited(PdfName.Get("V")).AsDictionary!;
+        var state = new SignedState(
+            signed,
+            PdfSignatureVerifier.ReadCertificationLevel(signed),
+            ReadFieldLock(field.Dictionary, signed),
+            PdfSignatureCoverage.EarlierRevision,
+            []);
+
+        if (!PdfSignatureVerifier.LeavesOutOnlyItsValue(signed, parts, file))
+            return state with { Coverage = PdfSignatureCoverage.LeavesOutMore, Violations = [LeavesOutMore] };
+
+        // A field lock names the catalog as its data, and from there everything can be reached.
+        var graph = new PdfGraphComparer(new HashSet<PdfObjectId> { revision.CatalogId, document.CatalogId });
+        List<string> violations = [];
+
+        if (graph.Compare(PdfValue.Dictionary(signed), PdfValue.Dictionary(signature)) != PdfGraphComparer.Outcome.Equal)
+            violations.Add("The signature dictionary was replaced after signing.");
+
+        PdfCertificationLevel level = Strictest(
+            state.CertificationLevel, ReadLockPermissions(field.Dictionary), CertificationInForce(revision));
+
+        violations.AddRange(PdfRevisionComparer.Compare(
+            revision, document, level, state.FieldLock, field.FullName, signedEnd));
+
+        return state with { Violations = violations };
     }
 
-    private static void CheckDocMdp(
-        PdfCertificationLevel level,
-        PdfDocument before,
-        PdfDocument after,
-        List<string> violations)
+    /// <summary>Finds the signature with this byte range, preferring the field that carries it now.</summary>
+    private static PdfFormField? FindSignature(
+        PdfDocument revision, string fieldName, IReadOnlyList<(long Offset, long Length)> parts)
     {
-        if (before.Pages.Count != after.Pages.Count)
+        PdfFormField? found = null;
+
+        foreach (PdfFormField field in (IEnumerable<PdfFormField>?)PdfForm.Open(revision) ?? [])
         {
-            violations.Add($"Page count changed from {before.Pages.Count} to {after.Pages.Count}, violating DocMDP ({level}).");
-            return;
+            if (field.Type != PdfFieldType.Signature ||
+                field.Inherited(PdfName.Get("V")).AsDictionary?.GetArray(PdfName.Get("ByteRange")) is not { } range ||
+                range.Count != parts.Count * 2)
+            {
+                continue;
+            }
+
+            bool same = true;
+            for (int i = 0; i < parts.Count; i++)
+                same &= range.GetInteger(i * 2) == parts[i].Offset && range.GetInteger((i * 2) + 1) == parts[i].Length;
+
+            if (same && (found is null || field.FullName == fieldName))
+                found = field;
         }
 
-        for (int i = 0; i < before.Pages.Count; i++)
-            CheckPageChanges(i, level, before.Pages[i], after.Pages[i], violations);
-
-        if (level == PdfCertificationLevel.NoChanges)
-            CheckNoChangesFormMutations(before, after, violations);
-    }
-
-    private static void CheckPageChanges(
-        int pageIndex,
-        PdfCertificationLevel level,
-        PdfPage beforePage,
-        PdfPage afterPage,
-        List<string> violations)
-    {
-        if (beforePage.MediaBox != afterPage.MediaBox ||
-            beforePage.CropBox != afterPage.CropBox ||
-            beforePage.Rotation != afterPage.Rotation)
-        {
-            violations.Add($"Page {pageIndex + 1} geometry changed after certification ({level}).");
-        }
-
-        if (!beforePage.GetContent().AsSpan().SequenceEqual(afterPage.GetContent()))
-            violations.Add($"Page {pageIndex + 1} content stream changed after certification ({level}).");
-
-        CheckPageGraph(pageIndex, level, beforePage, afterPage, violations);
-
-        if (level is PdfCertificationLevel.NoChanges or PdfCertificationLevel.FormFilling)
-            CheckPageAnnotations(pageIndex, level, beforePage, afterPage, violations);
+        return found;
     }
 
     /// <summary>
-    /// A page's content stream only names what it draws. The forms, images and fonts behind those
-    /// names decide what actually appears, so changing one changes the page as surely as editing
-    /// its content stream does.
+    /// The level the author's certification sets for the whole document (§12.8.6). It binds everyone
+    /// who signs after the author, so a later signature is held to it as well.
     /// </summary>
-    private static void CheckPageGraph(
-        int pageIndex,
-        PdfCertificationLevel level,
-        PdfPage beforePage,
-        PdfPage afterPage,
-        List<string> violations)
+    private static PdfCertificationLevel? CertificationInForce(PdfDocument revision) =>
+        revision.Catalog.GetDictionary(PdfName.Get("Perms"))?.GetDictionary(PdfName.Get("DocMDP")) is { } certification
+            ? PdfSignatureVerifier.ReadCertificationLevel(certification)
+            : null;
+
+    private static PdfCertificationLevel Strictest(params ReadOnlySpan<PdfCertificationLevel?> levels)
     {
-        foreach (PdfName key in PageGraphKeys)
+        PdfCertificationLevel strictest = PdfCertificationLevel.None;
+        foreach (PdfCertificationLevel? level in levels)
         {
-            PdfGraphComparer.Outcome outcome = PdfGraphComparer.Compare(
-                beforePage.Dictionary.Get(key),
-                afterPage.Dictionary.Get(key));
-
-            if (outcome == PdfGraphComparer.Outcome.Different)
-                violations.Add($"Page {pageIndex + 1} /{key.Value} changed after certification ({level}).");
-            else if (outcome == PdfGraphComparer.Outcome.TooLargeToCompare)
-                violations.Add($"Page {pageIndex + 1} /{key.Value} is too large to confirm it is unchanged ({level}).");
-        }
-    }
-
-    private static void CheckPageAnnotations(
-        int pageIndex,
-        PdfCertificationLevel level,
-        PdfPage beforePage,
-        PdfPage afterPage,
-        List<string> violations)
-    {
-        List<PdfAnnotation> beforeNonWidgets = [.. beforePage.Annotations.Where(a => a.Type != PdfAnnotationType.Widget)];
-        List<PdfAnnotation> afterNonWidgets = [.. afterPage.Annotations.Where(a => a.Type != PdfAnnotationType.Widget)];
-
-        if (beforeNonWidgets.Count != afterNonWidgets.Count)
-        {
-            violations.Add($"Page {pageIndex + 1} annotations were added or removed, violating DocMDP ({level}).");
-            return;
-        }
-
-        for (int i = 0; i < beforeNonWidgets.Count; i++)
-        {
-            PdfAnnotation a = beforeNonWidgets[i];
-            PdfAnnotation b = afterNonWidgets[i];
-            if (a.Type != b.Type || a.Rectangle != b.Rectangle || a.Contents != b.Contents ||
-                PdfGraphComparer.Compare(a.Dictionary.Get(AppearanceKey), b.Dictionary.Get(AppearanceKey)) != PdfGraphComparer.Outcome.Equal)
+            if (level is { } set and not PdfCertificationLevel.None &&
+                (strictest == PdfCertificationLevel.None || set < strictest))
             {
-                violations.Add($"Page {pageIndex + 1} annotation '{a.Subtype}' was modified, violating DocMDP ({level}).");
-                return;
+                strictest = set;
             }
         }
+
+        return strictest;
     }
-
-    private static void CheckNoChangesFormMutations(
-        PdfDocument before,
-        PdfDocument after,
-        List<string> violations)
-    {
-        PdfForm? beforeForm = PdfForm.Open(before);
-        PdfForm? afterForm = PdfForm.Open(after);
-        if (afterForm is null)
-            return;
-
-        Dictionary<string, PdfFormField> beforeMap = beforeForm?.ToDictionary(f => f.FullName, StringComparer.Ordinal) ?? [];
-
-        foreach (PdfFormField afterField in afterForm)
-        {
-            if (IsDocumentTimestampField(afterField))
-                continue;
-
-            if (!beforeMap.TryGetValue(afterField.FullName, out PdfFormField? beforeField))
-            {
-                violations.Add($"Form field '{afterField.FullName}' was added after DocMDP NoChanges certification.");
-                continue;
-            }
-
-            if (!FieldValuesEqual(beforeField, afterField))
-                violations.Add($"Form field '{afterField.FullName}' was modified after DocMDP NoChanges certification.");
-        }
-    }
-
-    private static void CheckFieldMdp(
-        string signatureFieldName,
-        PdfFieldLock fieldLock,
-        PdfDocument before,
-        PdfDocument after,
-        List<string> violations)
-    {
-        PdfForm? beforeForm = PdfForm.Open(before);
-        PdfForm? afterForm = PdfForm.Open(after);
-        if (beforeForm is null)
-            return;
-
-        Dictionary<string, PdfFormField> afterMap = afterForm?.ToDictionary(f => f.FullName, StringComparer.Ordinal) ?? [];
-
-        foreach (PdfFormField beforeField in beforeForm)
-        {
-            if (beforeField.FullName == signatureFieldName || !fieldLock.IsFieldLocked(beforeField.FullName))
-                continue;
-
-            if (!afterMap.TryGetValue(beforeField.FullName, out PdfFormField? afterField))
-            {
-                violations.Add($"Locked form field '{beforeField.FullName}' was removed after signing.");
-                continue;
-            }
-
-            if (!FieldValuesEqual(beforeField, afterField))
-                violations.Add($"Locked form field '{beforeField.FullName}' was modified after signing.");
-        }
-
-        if (afterForm is null)
-            return;
-
-        Dictionary<string, PdfFormField> beforeMap = beforeForm.ToDictionary(f => f.FullName, StringComparer.Ordinal);
-        foreach (PdfFormField afterField in afterForm)
-        {
-            if (afterField.FullName == signatureFieldName ||
-                beforeMap.ContainsKey(afterField.FullName) ||
-                IsDocumentTimestampField(afterField) ||
-                !fieldLock.IsFieldLocked(afterField.FullName))
-            {
-                continue;
-            }
-
-            violations.Add($"Locked form field '{afterField.FullName}' was added after signing.");
-        }
-    }
-
-    private static bool IsDocumentTimestampField(PdfFormField field) =>
-        field.Type == PdfFieldType.Signature &&
-        field.Inherited(PdfName.Get("V")).AsDictionary is { } sig &&
-        (sig.GetName(PdfName.Get("SubFilter"))?.Value == "ETSI.RFC3161" ||
-         sig.GetName(PdfName.Get("Type"))?.Value == "DocTimeStamp");
-
-    private static bool FieldValuesEqual(PdfFormField left, PdfFormField right)
-    {
-        PdfValue leftVal = left.Inherited(PdfName.Get("V"));
-        PdfValue rightVal = right.Inherited(PdfName.Get("V"));
-
-        if (leftVal.Kind != rightVal.Kind)
-            return false;
-
-        return leftVal.Kind switch
-        {
-            PdfValueKind.Null => true,
-            PdfValueKind.Boolean => leftVal.AsBoolean == rightVal.AsBoolean,
-            PdfValueKind.Integer => leftVal.AsInteger == rightVal.AsInteger,
-            PdfValueKind.Real => Math.Abs(leftVal.AsNumber - rightVal.AsNumber) < 1e-9,
-            PdfValueKind.Name => leftVal.AsName == rightVal.AsName,
-            PdfValueKind.String => leftVal.AsStringBytes.SequenceEqual(rightVal.AsStringBytes),
-            PdfValueKind.Dictionary when left.Type == PdfFieldType.Signature =>
-                SignatureContentsEqual(leftVal.AsDictionary!, rightVal.AsDictionary!),
-            _ => leftVal.Equals(rightVal),
-        };
-    }
-
-    private static bool SignatureContentsEqual(PdfDictionary left, PdfDictionary right) =>
-        left.Get(PdfName.Get("Contents")).AsStringBytes.SequenceEqual(
-            right.Get(PdfName.Get("Contents")).AsStringBytes);
 
     private static bool EndsWithEof(ReadOnlySpan<byte> prefix)
     {
@@ -347,4 +257,30 @@ internal static class PdfModificationVerifier
 
         return end >= 5 && prefix[..end].EndsWith("%%EOF"u8);
     }
+
+    /// <summary>What a signature said when it was made, and what later updates did against it.</summary>
+    /// <param name="Signature">The signature dictionary of the revision it covers.</param>
+    /// <param name="CertificationLevel">What the signature certifies, if it is the author's.</param>
+    /// <param name="FieldLock">The fields the signature freezes.</param>
+    /// <param name="Coverage">What the covered parts of the file leave out.</param>
+    /// <param name="Violations">The changes its rules do not allow.</param>
+    internal sealed record SignedState(
+        PdfDictionary Signature,
+        PdfCertificationLevel? CertificationLevel,
+        PdfFieldLock? FieldLock,
+        PdfSignatureCoverage Coverage,
+        IReadOnlyList<string> Violations);
+}
+
+/// <summary>What the parts of the file that a signature covers leave out.</summary>
+internal enum PdfSignatureCoverage
+{
+    /// <summary>Something else than the signature's own value.</summary>
+    LeavesOutMore,
+
+    /// <summary>The signature's own value and whatever was appended later.</summary>
+    EarlierRevision,
+
+    /// <summary>Only the signature's own value.</summary>
+    WholeDocument,
 }

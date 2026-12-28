@@ -7,20 +7,42 @@ namespace Inkwright;
 /// Flattens the page tree of §7.7.3 into the ordered list the model works with, pushing inherited
 /// attributes down onto each page so that a page dictionary is self-contained from then on.
 /// </summary>
-internal static class PageTreeWalker
+internal sealed class PageTreeWalker
 {
-    private static readonly PdfName[] Inheritable =
+    /// <summary>The attributes a page takes from the nodes above it when it states none (Table 30).</summary>
+    internal static readonly PdfName[] Inheritable =
         [PdfNames.Resources, PdfNames.MediaBox, PdfNames.CropBox, PdfNames.Rotate];
 
     private const int MaxPages = 1_000_000;
 
-    internal static List<PdfPage> Collect(PdfDocument document, PdfDictionary catalog, LoadDiagnostics diagnostics)
+    private readonly PdfDocument _document;
+    private readonly LoadDiagnostics _diagnostics;
+    private readonly bool _strict;
+    private readonly List<PdfPage> _pages = [];
+    private readonly HashSet<int> _visited = [];
+    private bool _sound = true;
+
+    private PageTreeWalker(PdfDocument document, LoadDiagnostics diagnostics)
     {
-        List<PdfPage> pages = [];
-        HashSet<int> visited = [];
+        _document = document;
+        _diagnostics = diagnostics;
+        _strict = document.Reader?.Recover == false;
+    }
+
+    /// <summary>Reads the pages in display order.</summary>
+    /// <param name="document">The document being loaded.</param>
+    /// <param name="catalog">Its catalog.</param>
+    /// <param name="diagnostics">Where to note what had to be repaired.</param>
+    /// <param name="sound">Whether the tree is as the specification describes it, so that it can stay in the file.</param>
+    internal static List<PdfPage> Collect(
+        PdfDocument document, PdfDictionary catalog, LoadDiagnostics diagnostics, out bool sound)
+    {
+        var walker = new PageTreeWalker(document, diagnostics);
+        List<PdfPage> pages = walker._pages;
 
         PdfValue root = catalog.TryGetRaw(PdfNames.Pages, out PdfValue value) ? value : PdfValue.Null;
-        _ = Walk(document, root, [], pages, visited, 0, diagnostics, PdfObjectId.None);
+        _ = walker.Walk(root, [], 0, PdfObjectId.None);
+        sound = walker._sound && root.IsReference && pages.Count > 0;
 
         if (pages.Count == 0 && document.Reader?.Recover == true)
         {
@@ -36,119 +58,99 @@ internal static class PageTreeWalker
         return pages;
     }
 
-    private static int Walk(
-        PdfDocument document,
-        PdfValue node,
-        PdfDictionary? inherited,
-        List<PdfPage> pages,
-        HashSet<int> visited,
-        int depth,
-        LoadDiagnostics diagnostics,
-        PdfObjectId expectedParent)
+    private int Walk(PdfValue node, PdfDictionary? inherited, int depth, PdfObjectId expectedParent)
     {
-        bool strict = document.Reader?.Recover == false;
         if (depth > 64)
         {
-            if (strict)
-                throw new PdfFormatException("The page tree exceeds the protected depth limit.");
-
+            Fault("The page tree exceeds the protected depth limit.");
             return 0;
         }
 
-        if (pages.Count >= MaxPages)
+        if (_pages.Count >= MaxPages)
         {
-            if (strict)
-                throw new PdfFormatException($"The page tree exceeds the protected limit of {MaxPages} pages.");
-
+            Fault($"The page tree exceeds the protected limit of {MaxPages} pages.");
             return 0;
         }
 
-        if (depth > 0 && !node.IsReference && strict)
-            throw new PdfFormatException("A page tree Kids entry must be an indirect reference.");
+        if (depth > 0 && !node.IsReference)
+            Fault("A page tree Kids entry must be an indirect reference.");
 
         PdfObjectId id = node.IsReference ? node.AsReference : PdfObjectId.None;
-        if (id.IsValid && !visited.Add(id.Number))
+        if (id.IsValid && !_visited.Add(id.Number))
         {
-            if (strict)
-                throw new PdfFormatException("The page tree contains a cycle or repeated node.");
-
-            diagnostics.Add(PdfWarningCode.PageTreeCycle, "The page tree revisits a node.", id);
+            Fault("The page tree contains a cycle or repeated node.");
+            _diagnostics.Add(PdfWarningCode.PageTreeCycle, "The page tree revisits a node.", id);
             return 0;
         }
 
-        if (document.Resolve(node).AsDictionary is not { } dictionary)
+        if (_document.Resolve(node).AsDictionary is not { } dictionary)
         {
-            if (strict)
-                throw new PdfFormatException("A page tree entry does not resolve to a dictionary.");
-
+            Fault("A page tree entry does not resolve to a dictionary.");
             return 0;
         }
 
         PdfName? type = dictionary.GetName(PdfNames.Type);
         PdfArray? kids = dictionary.GetArray(PdfNames.Kids);
 
-        if (strict)
+        if (type != PdfNames.Page && type != PdfNames.Pages)
+            Fault("Every page tree node must have Type Page or Pages.");
+
+        if (depth == 0)
         {
-            if (type != PdfNames.Page && type != PdfNames.Pages)
-                throw new PdfFormatException("Every page tree node must have Type Page or Pages.");
+            if (type != PdfNames.Pages)
+                Fault("The page tree root must have Type Pages.");
 
-            if (depth == 0)
-            {
-                if (type != PdfNames.Pages)
-                    throw new PdfFormatException("The page tree root must have Type Pages.");
-
-                if (dictionary.ContainsKey(PdfNames.Parent))
-                    throw new PdfFormatException("The page tree root must not have a Parent entry.");
-            }
-            else if (!dictionary.TryGetRaw(PdfNames.Parent, out PdfValue parent) ||
-                     !parent.IsReference || parent.AsReference != expectedParent)
-            {
-                throw new PdfFormatException(
-                    "A page tree node's Parent entry must reference its actual parent.");
-            }
+            if (dictionary.ContainsKey(PdfNames.Parent))
+                Fault("The page tree root must not have a Parent entry.");
+        }
+        else if (!dictionary.TryGetRaw(PdfNames.Parent, out PdfValue parent) ||
+                 !parent.IsReference || parent.AsReference != expectedParent)
+        {
+            Fault("A page tree node's Parent entry must reference its actual parent.");
         }
 
-        if (type == PdfNames.Page || (!strict && kids is null && type != PdfNames.Pages))
+        if (type == PdfNames.Page || (kids is null && type != PdfNames.Pages))
         {
             ApplyInherited(dictionary, inherited);
 
             if (!id.IsValid)
-                id = document.AddObject(PdfValue.Dictionary(dictionary));
+                id = _document.AddObject(PdfValue.Dictionary(dictionary));
 
-            pages.Add(new PdfPage(document, id, dictionary));
+            _pages.Add(new PdfPage(_document, id, dictionary));
             return 1;
         }
 
         if (kids is null)
         {
-            if (strict)
-                throw new PdfFormatException("A Pages node has no usable Kids array.");
-
+            Fault("A Pages node has no usable Kids array.");
             return 0;
         }
 
-        int declaredCount = 0;
-        if (strict)
-        {
-            PdfValue count = dictionary.Get(PdfNames.Count);
-            if (count.Kind != PdfValueKind.Integer || count.AsInteger is < 0 or > MaxPages)
-                throw new PdfFormatException("A Pages node has no valid Count entry.");
-
-            declaredCount = (int)count.AsInteger;
-        }
+        PdfValue count = dictionary.Get(PdfNames.Count);
+        if (count.Kind != PdfValueKind.Integer || count.AsInteger is < 0 or > MaxPages)
+            Fault("A Pages node has no valid Count entry.");
 
         PdfDictionary? merged = Merge(inherited, dictionary);
         int descendants = 0;
         for (int i = 0; i < kids.Count; i++)
-            descendants += Walk(document, kids[i], merged, pages, visited, depth + 1, diagnostics, id);
+            descendants += Walk(kids[i], merged, depth + 1, id);
 
-        if (strict && descendants != declaredCount)
-        {
-            throw new PdfFormatException(
-                $"A Pages node declares Count {declaredCount}, but has {descendants} descendant pages.");
-        }
+        if (descendants != count.AsInteger)
+            Fault($"A Pages node declares Count {count.AsInteger}, but has {descendants} descendant pages.");
 
         return descendants;
+    }
+
+    /// <summary>
+    /// Deals with a tree that breaks the rules: a strict reader refuses the file, a forgiving one
+    /// carries on and remembers that this tree is not one to keep.
+    /// </summary>
+    private void Fault(string message)
+    {
+        if (_strict)
+            throw new PdfFormatException(message);
+
+        _sound = false;
     }
 
     private static PdfDictionary? Merge(PdfDictionary? inherited, PdfDictionary node)

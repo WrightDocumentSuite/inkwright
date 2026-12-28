@@ -31,6 +31,23 @@ through `Value` and `ReadValues()`. Clearing it cannot erase earlier incremental
 
 The specification allows a reader to build field appearance from the `/DA` string, but many readers do not. So the library builds appearance itself: after each value write, text fields, lists, and combo boxes get a fresh XObject with text clipped to the frame and aligned per `/Q`. Toggle buttons already carry an appearance for each state—only the selection changes.
 
+The new drawing follows what the field asks for:
+
+- A multi-line field breaks its text at spaces to the width of the field, and a word wider than the
+  field between letters. A comb field puts each letter in a cell of its own, `/MaxLen` cells in all.
+- A size of zero in `/DA` means an automatic size. It follows the height of the field and shrinks
+  until the text fits, down to 4 points; a multi-line field starts at 11.
+- A size the form fixes is never changed. Text longer than the field is cut off at its edge, where
+  a viewer would let the reader scroll. Before flattening long answers, use a field with an
+  automatic size or check the length.
+- The background, the border and the rotation of the widget (`/MK`, `/BS`) are drawn again. Beveled
+  and inset borders come out as plain lines.
+- A list box shows its options from the one it is scrolled to (`/TI`), as many as it has room for,
+  with a colored band behind every chosen one. When the chosen option would be out of sight, the
+  list starts further down. An automatic size is 12 points here.
+- An option that has a label besides its export value is shown by the label, in lists and in combo
+  boxes. `Value` stays the export value; `DisplayValue` returns the label.
+
 An incremental save tracks the field and the individual widget objects, so the appearance
 travels with a changed value even when the widget is stored separately from its field.
 Clearing a check box or radio group also sets its widgets to `Off`.
@@ -137,7 +154,24 @@ form.AddComboBox(page, PdfRectangle.FromSize(200, 560, 120, 22), "applicant.curr
 form.Flatten();
 ```
 
-Each field’s appearance is stamped into page content, annotations are removed, and `AcroForm` disappears from the catalog. Display is preserved down to the pixel because the same XObject the viewer showed is drawn; this cannot be undone—that is the point.
+Each field’s appearance is stamped into page content, annotations are removed, and `AcroForm` disappears from the catalog. This cannot be undone—that is the point.
+
+A field keeps the look it came with. The program that made the form may have used its own font and
+spacing, or a script this library does not read, and a new drawing would lose that. Text fields,
+lists and combo boxes are drawn again only when their look is out of date or missing:
+
+- the value was changed after the document was opened and the look was not redrawn since, for
+  example by `ImportXfdf` or by writing `/V` directly;
+- the widget has no look, or an empty one although the field has a value;
+- the form sets `NeedAppearances` and the look does not show the value. A list box is always drawn
+  again then, because its look does not tell which option was chosen;
+- the field is a password field, which is drawn empty.
+
+To draw every field again, call `RegenerateAppearances()` before `Flatten()`.
+
+A field that a viewer keeps off the screen (`Hidden` or `NoView`) is removed without being drawn. Its
+value is then gone from the page and from the form; read it before flattening if you need it. A field
+that is shown but not printed stays visible, so it also appears in print afterwards.
 
 A check box or radio button is drawn in the state named by `/AS`. Many forms describe only the ticked
 look, so a state without a drawing leaves the box empty. When `/AS` is missing, the value of the field

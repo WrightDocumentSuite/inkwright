@@ -89,6 +89,19 @@ public sealed partial class PdfDocument
     }
 
     /// <summary>
+    /// Opens the file as it was when it ended earlier, which is what a signature over its first
+    /// bytes vouches for. The key that opened this document opens the revision too: an update never
+    /// changes the encryption of the file it is appended to.
+    /// </summary>
+    /// <param name="file">The complete file this document was read from.</param>
+    /// <param name="length">How many of its bytes the revision takes.</param>
+    internal PdfDocument OpenRevision(byte[] file, int length)
+    {
+        byte[] revision = file.AsSpan(0, length).ToArray();
+        return new PdfDocument(_reader?.ReopenIncremental(revision) ?? PdfReader.Open(revision));
+    }
+
+    /// <summary>
     /// Captures the caller's current document state in a private document suitable for a
     /// transactional incremental operation. Existing signatures and encryption stay intact.
     /// </summary>
@@ -197,6 +210,7 @@ public sealed partial class PdfDocument
         target.CatalogId = CatalogId;
         target.InfoId = InfoId;
         target.PageTreeRootId = PageTreeRootId;
+        target._loadedPageTree = _loadedPageTree;
 
         target.Trailer = copier.Copy(PdfValue.Dictionary(Trailer)).AsDictionary!;
         target.Attach(PdfValue.Dictionary(target.Trailer));

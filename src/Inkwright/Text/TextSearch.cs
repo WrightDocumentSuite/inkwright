@@ -137,26 +137,20 @@ public static class TextSearch
     {
         double height = letter.Height > 0 ? letter.Height : letter.FontSize;
 
-        if (letter.Angle == 0 && !letter.IsMirrored)
-        {
-            return new PdfRectangle(
+        return letter.IsUpright
+            ? new PdfRectangle(
                 letter.Origin.X,
                 letter.Origin.Y - (height * 0.22),
                 letter.Origin.X + letter.Width,
-                letter.Origin.Y + (height * 0.78));
-        }
-
-        (double sin, double cos) = Math.SinCos(double.DegreesToRadians(letter.Angle));
-        double rise = letter.IsMirrored ? -1 : 1;
-        return new PdfRectangle(0, -height * 0.22, letter.Width, height * 0.78).Transform(
-            new PdfMatrix(cos, sin, -sin * rise, cos * rise, letter.Origin.X, letter.Origin.Y));
+                letter.Origin.Y + (height * 0.78))
+            : new PdfRectangle(0, -height * 0.22, letter.Width, height * 0.78).Transform(letter.Placement);
     }
 
     /// <summary>
     /// How far a point is from a glyph's origin, along the glyph's baseline and across it. Measured
     /// this way, a line set at any angle reads like a horizontal one.
     /// </summary>
-    private static (double Along, double Across) Offset(PdfLetter from, PdfPoint to)
+    internal static (double Along, double Across) Offset(PdfLetter from, PdfPoint to)
     {
         double x = to.X - from.Origin.X;
         double y = to.Y - from.Origin.Y;
