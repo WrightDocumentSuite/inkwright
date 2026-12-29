@@ -42,6 +42,10 @@ internal sealed class TestFont : IDisposable
         return this;
     }
 
+    /// <summary>Where the file of an installed family is.</summary>
+    /// <param name="family">The family it answers to.</param>
+    internal string PathOf(string family) => _files[family];
+
     /// <summary>Makes a document see these fonts instead of the ones on the machine.</summary>
     /// <param name="document">The document.</param>
     internal FontFallback AttachTo(PdfDocument document) =>

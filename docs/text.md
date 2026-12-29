@@ -52,6 +52,12 @@ Before save, the font becomes a subset: only used glyphs and components of compo
 reference them remain. Glyph indices do not change, so `CIDToGIDMap` stays `Identity` and nothing
 needs renumbering.
 
+The same happens before Inkwright reads or copies a page: text extraction and search, redaction,
+Markdown, form appearances, page import and the PDF/A check all see a complete font in a document that
+was never saved. Letters drawn later complete it again. Until one of these runs, the font objects are
+placeholders without widths, a glyph program or `ToUnicode`, so code that reads them directly through
+`PdfDocument.GetObject` should call `LoadedFont.Read` or save first.
+
 Fonts with Compact Font Format outlines — OpenType with a `CFF ` table — are subsetted the same way:
 outlines of unused glyphs are replaced with an empty one-instruction `endchar` program, while glyph
 count and numbering are preserved. That captures almost all the savings: font weight is its outlines.

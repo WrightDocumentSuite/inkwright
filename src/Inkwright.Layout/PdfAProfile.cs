@@ -88,6 +88,9 @@ public static class PdfAProfile
     public static IReadOnlyList<PdfAProblem> Validate(PdfDocument document, PdfAConformance conformance)
     {
         ArgumentNullException.ThrowIfNull(document);
+
+        // A document that was not saved yet holds placeholders where its embedded fonts will be.
+        document.FinishFonts();
         return PdfAValidator.Validate(document, conformance);
     }
 

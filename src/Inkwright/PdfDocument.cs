@@ -455,10 +455,15 @@ public sealed partial class PdfDocument : IPdfResolver, IDisposable
 
     internal void RegisterFont(Fonts.EmbeddedTrueTypeFont font) => _embeddedFonts.Add(font);
 
+    /// <summary>
+    /// Completes the fonts embedded in this session. Until then their dictionaries are placeholders
+    /// without widths, a glyph program or a way back to text, so everything that reads or copies a
+    /// font asks for this first. It costs nothing when no letter was drawn since the last time.
+    /// </summary>
     internal void FinishFonts()
     {
         foreach (Fonts.EmbeddedTrueTypeFont font in _embeddedFonts)
-            font.FinishForSave();
+            font.FinishEmbedding();
     }
 
     /// <inheritdoc />

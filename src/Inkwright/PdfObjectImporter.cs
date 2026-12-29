@@ -12,7 +12,7 @@ internal sealed class PdfObjectImporter(PdfDocument source, PdfDocument target)
     private const int MaxDepth = 96;
 
     private readonly Dictionary<int, PdfObjectId> _map = [];
-    private readonly HashSet<int> _sourcePages = Number(source);
+    private readonly HashSet<int> _sourcePages = Open(source);
     private Merging.PageSelection? _selection;
 
     internal PdfDictionary Project(PdfDictionary original) => _selection?.Project(original) ?? original;
@@ -68,8 +68,15 @@ internal sealed class PdfObjectImporter(PdfDocument source, PdfDocument target)
         return new PdfPage(target, id, copy);
     }
 
-    private static HashSet<int> Number(PdfDocument document)
+    /// <summary>
+    /// Makes a document ready to be copied from and lists the object numbers of its pages. A copy
+    /// taken from an unfinished font would keep the placeholder for good: only the document that
+    /// embedded the font can complete it.
+    /// </summary>
+    private static HashSet<int> Open(PdfDocument document)
     {
+        document.FinishFonts();
+
         HashSet<int> numbers = new(document.Pages.Count);
         foreach (PdfPage page in document.Pages)
         {

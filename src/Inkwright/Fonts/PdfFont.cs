@@ -72,12 +72,15 @@ public abstract class PdfFont
         return total * fontSize / 1000;
     }
 
-    /// <summary>Called before the document is written, so a font can finish embedding itself.</summary>
+    /// <summary>
+    /// Brings what the document holds of the font up to date with the letters drawn so far. Called
+    /// before the document is written and before anything reads or copies its fonts.
+    /// </summary>
     private protected virtual void Finish()
     {
     }
 
-    internal void FinishForSave() => Finish();
+    internal void FinishEmbedding() => Finish();
 }
 
 /// <summary>One of the fourteen built-in fonts, written as a simple Type 1 dictionary.</summary>
@@ -205,6 +208,10 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
     private readonly PdfObjectId _fontFileId;
     private readonly PdfObjectId _toUnicodeId;
     private readonly bool _subset;
+    private PdfObjectId _cidSetId;
+
+    /// <summary>How many characters the finished objects cover, or -1 when they were never finished.</summary>
+    private int _covered = -1;
 
     internal EmbeddedTrueTypeFont(PdfDocument document, TrueTypeFont font, bool subset)
         : base(document, font.PostScriptName)
@@ -245,6 +252,7 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
         _descriptorId = source._descriptorId;
         _fontFileId = source._fontFileId;
         _toUnicodeId = source._toUnicodeId;
+        _cidSetId = source._cidSetId;
         _type0 = RequireDictionary(Id);
         _cidFont = RequireDictionary(_cidFontId);
         _descriptor = RequireDictionary(_descriptorId);
@@ -305,6 +313,10 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
 
     private protected override void Finish()
     {
+        // Characters are only ever added, so the same number of them is the same font.
+        if (_covered == _glyphs.Count)
+            return;
+
         SortedSet<ushort> present;
         byte[] program;
 
@@ -374,8 +386,15 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
                 present.Add((ushort)glyph);
         }
 
-        var cidSet = PdfStream.FromData(BuildCidSet(present));
-        _descriptor.Set(PdfNames.CIDSet, PdfValue.Reference(Document.AddObject(PdfValue.Stream(cidSet))));
+        // The object is kept for the next time: a new one would leave the old one in the file.
+        PdfValue cidSet = PdfValue.Stream(PdfStream.FromData(BuildCidSet(present)));
+        if (_cidSetId.IsValid)
+            Document.SetObject(_cidSetId, cidSet);
+        else
+            _cidSetId = Document.AddObject(cidSet);
+
+        _descriptor.Set(PdfNames.CIDSet, PdfValue.Reference(_cidSetId));
+        _covered = _glyphs.Count;
     }
 
     /// <summary>The bit string of Table 124: one bit per CID, the first byte holding CIDs 0 to 7.</summary>

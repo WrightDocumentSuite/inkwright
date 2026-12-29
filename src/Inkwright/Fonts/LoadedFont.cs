@@ -52,6 +52,9 @@ public sealed class LoadedFont
     {
         ArgumentNullException.ThrowIfNull(dictionary);
 
+        // A font embedded in this session may still lack its widths and its map to text.
+        (dictionary.Resolver as PdfDocument)?.FinishFonts();
+
         PdfName? subtype = dictionary.GetName(PdfNames.Subtype);
         CMap? toUnicode = dictionary.GetStream(PdfNames.ToUnicode) is { } stream
             ? CMap.Parse(stream.DecodedSpan())

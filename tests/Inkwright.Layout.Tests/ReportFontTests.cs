@@ -56,6 +56,47 @@ public sealed class ReportFontTests
     }
 
     [Fact]
+    public void ReportsAreJoinedBeforeTheyAreSaved()
+    {
+        using TestFont fonts = new TestFont().Install("Arial", Latin + Russian);
+        using PdfDocument invoice = Draw("Счёт № 17");
+        using PdfDocument act = Draw("Акт № 18");
+
+        using PdfDocument joined = PdfDocument.Merge(invoice, act);
+        using PdfDocument result = PdfDocument.Load(joined.ToArray());
+
+        Assert.Equal("Счёт № 17", result.Pages[0].ExtractText().Trim());
+        Assert.Equal("Акт № 18", result.Pages[1].ExtractText().Trim());
+
+        PdfDocument Draw(string text)
+        {
+            var document = PdfDocument.Create();
+            fonts.AttachTo(document);
+            Report.Create().Page(page => page.Content().Text(text)).Render(document);
+            return document;
+        }
+    }
+
+    [Fact]
+    public void AnArchivalCheckSeesTheFontsOfAnUnsavedDocument()
+    {
+        using TestFont fonts = new TestFont().Install("Arial", Latin + Russian);
+        using var document = PdfDocument.Create();
+        fonts.AttachTo(document);
+        Report.Create().Page(page => page.Content().Text("Счёт № 17")).Render(document);
+
+        IReadOnlyList<PdfAProblem> problems = PdfAProfile.Validate(document, PdfAConformance.A2B);
+
+        using PdfDocument saved = PdfDocument.Load(document.ToArray());
+        IReadOnlyList<PdfAProblem> expected = PdfAProfile.Validate(saved, PdfAConformance.A2B);
+        Assert.Equal(About(expected), About(problems));
+
+        static IEnumerable<string> About(IEnumerable<PdfAProblem> problems) =>
+            problems.Select(problem => problem.ToString())
+                .Where(text => text.Contains("font", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void LatinTextStillEmbedsNothing()
     {
         using TestFont fonts = new TestFont().Install("Arial", Latin + Russian);

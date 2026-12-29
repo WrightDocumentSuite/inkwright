@@ -3,6 +3,22 @@
 Notable user-visible changes are recorded here. The project follows semantic versioning while its
 public API is pre-1.0; breaking changes are called out explicitly.
 
+## 0.3.1 — 2026-12-29
+
+### Fixed
+
+- Pages copied from a document that was never saved keep their text. `PdfDocument.Merge`,
+  `ExtractPages`, `Pages.Import`, `ImportAll` and `ImportMany` copied embedded fonts before they were
+  complete, so the copy printed other characters in place of the text, without an exception. This
+  included reports and documents that `Render` had just returned. See
+  [Merging and Splitting](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/merging.md#join-and-split).
+- `RedactText` finds a phrase in embedded fonts of a document that was never saved. It removed nothing
+  there and reported no glyphs, so the phrase stayed in the file; if you redact before the first save,
+  check the files made so. `Redact` with a rectangle could take other letters than those under it.
+- `ExtractText`, `FindText`, `ToMarkdown` and `PdfAProfile.Validate` read such a document like a saved
+  one. The first three returned no text and the last reported its fonts as not embedded.
+- Saving a document again no longer adds an unused object for every embedded font.
+
 ## 0.3.0 — 2026-12-29
 
 ### Changed

@@ -13,6 +13,9 @@ The source stays unchanged. Each page must occur once at most in a call to `Extr
 or `ImportMany`. Repeated, removed or foreign pages raise `ArgumentException` before copying.
 Use separate calls to `Import` for independent copies of a single page without catalog data.
 
+A source does not have to be saved first: a report that was just rendered can be joined as it is. The
+copy holds the letters drawn up to that moment, and the source can be drawn on further.
+
 ## What Moves Besides Pages
 
 Copying pages is the easy half of merging. Bookmarks that point to them, names other files use to reference them, form fields whose widgets sit on them, and the structure tree that makes them accessible — all of that lives in the catalog, and a merge that forgets them yields a file that looks right but behaves like a stack of pictures.
