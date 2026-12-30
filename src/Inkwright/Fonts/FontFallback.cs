@@ -17,9 +17,15 @@ internal sealed class FontFallback
     internal static readonly string[] AnyScript =
     [
         "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Segoe UI", "Segoe UI Symbol",
+        "Segoe UI Emoji", "Noto Emoji", "Noto Sans Symbols", "Noto Sans Symbols 2", "Symbola",
+        "Leelawadee UI", "Noto Sans Thai", "Nirmala UI", "Noto Sans Devanagari",
         "SimSun", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans CJK JP", "Yu Gothic",
         "Malgun Gothic", "Arial Unicode MS",
     ];
+
+    // Emoji come from one font as long as one has them, or a row of them would change its look and
+    // its width from sign to sign. The first is the font Office itself takes them from.
+    private static readonly string[] Emoji = ["Segoe UI Emoji", "Noto Emoji"];
 
     // Stand-ins for the built-in families. The first three of each were drawn to the widths of the
     // font they replace, so the Latin part of a run measures the same after the switch.
@@ -34,16 +40,19 @@ internal sealed class FontFallback
 
     private readonly PdfFontCollection _fonts;
     private readonly Func<string, bool, bool, string?> _locate;
+    private readonly bool _subset;
     private readonly Dictionary<(string Family, bool Bold, bool Italic), Face?> _families = [];
     private readonly Dictionary<string, Face?> _files = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Letter, string[] LookAlikes, bool Bold, bool Italic), PdfFont?> _letters = [];
+    private readonly Dictionary<(string Letter, IReadOnlyList<string> LookAlikes, bool Bold, bool Italic), PdfFont?> _letters = [];
 
     /// <param name="fonts">The fonts of the document being drawn.</param>
     /// <param name="locate">Finds a font file by family, bold and italic.</param>
-    internal FontFallback(PdfFontCollection fonts, Func<string, bool, bool, string?> locate)
+    /// <param name="subset">Whether to ship only the glyphs the document uses.</param>
+    internal FontFallback(PdfFontCollection fonts, Func<string, bool, bool, string?> locate, bool subset = true)
     {
         _fonts = fonts;
         _locate = locate;
+        _subset = subset;
     }
 
     /// <summary>
@@ -87,7 +96,8 @@ internal sealed class FontFallback
 
     /// <summary>
     /// The text as a font should be asked to draw it. A blank the font has no glyph for becomes a
-    /// space and an invisible mark is left out; either would come out as a box or a question mark.
+    /// space, a hyphen that does not break becomes a plain one and an invisible mark is left out;
+    /// each would come out as a box or a question mark.
     /// </summary>
     /// <param name="font">The font the text is drawn with.</param>
     /// <param name="text">The text.</param>
@@ -99,9 +109,13 @@ internal sealed class FontFallback
         var drawable = new StringBuilder(text.Length);
         foreach (Rune rune in text.EnumerateRunes())
         {
-            if (font.Supports(rune.Value) || !DrawsNothing(rune))
+            if (font.Supports(rune.Value))
                 drawable.Append(rune.ToString());
-            else if (Rune.IsWhiteSpace(rune))
+            else if (IsHyphen(rune) && font.Supports('-'))
+                drawable.Append('-');
+            else if (!DrawsNothing(rune))
+                drawable.Append(rune.ToString());
+            else if (IsBlank(rune))
                 drawable.Append(' ');
         }
 
@@ -114,13 +128,13 @@ internal sealed class FontFallback
     /// </summary>
     /// <param name="run">The font chosen for the run.</param>
     /// <param name="word">The word.</param>
-    internal List<(PdfFont Font, string Text)> Split(FontSelection run, string word)
+    internal List<PdfTextPiece> Split(FontSelection run, string word)
     {
         PdfFont main = run.Font;
         if (IsDrawn(word, main.Supports))
-            return [(main, word)];
+            return [new PdfTextPiece(main, word)];
 
-        List<(PdfFont Font, string Text)> pieces = [];
+        List<PdfTextPiece> pieces = [];
         var piece = new StringBuilder();
         PdfFont current = main;
 
@@ -130,14 +144,16 @@ internal sealed class FontFallback
             string letter = word.Substring(start, length);
             start += length;
 
-            PdfFont font = CountMissing(letter, main.Supports) == 0 ? main : ForLetter(run, letter) ?? main;
+            // The hyphen that does not break looks like the one that does, which every text font has.
+            // Another font would bring a hyphen of another length for it.
+            PdfFont font = CountMissing(letter, Has) == 0 ? main : ForLetter(run, letter) ?? main;
             string drawable = Drawable(font, letter);
             if (drawable.Length == 0)
                 continue;
 
             if (font != current && piece.Length > 0)
             {
-                pieces.Add((current, piece.ToString()));
+                pieces.Add(new PdfTextPiece(current, piece.ToString()));
                 piece.Clear();
             }
 
@@ -146,9 +162,12 @@ internal sealed class FontFallback
         }
 
         if (piece.Length > 0)
-            pieces.Add((current, piece.ToString()));
+            pieces.Add(new PdfTextPiece(current, piece.ToString()));
 
         return pieces;
+
+        bool Has(int codePoint) =>
+            main.Supports(codePoint) || (codePoint is 0x2010 or 0x2011 && main.Supports('-'));
     }
 
     private static string[] LookAlikesOf(Standard14Font font) =>
@@ -176,7 +195,7 @@ internal sealed class FontFallback
             }
         }
 
-        return best is null ? null : _fonts.EmbedFile(best.Path, best.Program);
+        return best is null ? null : _fonts.EmbedFile(best.Path, best.Program, _subset);
     }
 
     /// <summary>An installed font that has a letter together with all its marks.</summary>
@@ -188,11 +207,11 @@ internal sealed class FontFallback
             return known;
 
         PdfFont? found = null;
-        foreach (string family in run.LookAlikes.Concat(AnyScript))
+        foreach (string family in IsEmoji(letter) ? Emoji.Concat(run.LookAlikes).Concat(AnyScript) : run.LookAlikes.Concat(AnyScript))
         {
             if (Find(family, bold, italic) is { } face && CountMissing(letter, face.Has) == 0)
             {
-                found = _fonts.EmbedFile(face.Path, face.Program);
+                found = _fonts.EmbedFile(face.Path, face.Program, _subset);
                 break;
             }
         }
@@ -282,14 +301,41 @@ internal sealed class FontFallback
     }
 
     private static bool DrawsNothing(Rune rune) =>
-        Rune.IsWhiteSpace(rune) || Rune.IsControl(rune) || rune.Value is
-            0x034F or 0x061C or 0x180E or 0xFEFF or
-            (>= 0x200B and <= 0x200F) or (>= 0x202A and <= 0x202E) or (>= 0x2060 and <= 0x206F) or
-            (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0000 and <= 0xE0FFF);
+        IsBlank(rune) || Rune.IsControl(rune) || PdfFont.IsInvisible(rune.Value) ||
+        rune.Value is 0x115F or 0x1160 or 0x3164 or 0xFFA0;
+
+    /// <summary>Whether a character takes room and shows nothing in it, as the empty Braille cell does.</summary>
+    private static bool IsBlank(Rune rune) => Rune.IsWhiteSpace(rune) || rune.Value is 0x2800;
+
+    private static bool IsHyphen(Rune rune) => rune.Value is 0x2010 or 0x2011;
+
+    /// <summary>
+    /// Whether a letter is meant to be shown as an emoji: one from the blocks made for them, one of
+    /// the older signs that have been emoji since, or any sign with the mark that asks for it.
+    /// </summary>
+    private static bool IsEmoji(string letter)
+    {
+        foreach (Rune rune in letter.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x1F000 and <= 0x1FFFF or 0xFE0F or
+                0x231A or 0x231B or (>= 0x23E9 and <= 0x23EC) or 0x23F0 or 0x23F3 or 0x25FD or 0x25FE or
+                0x2614 or 0x2615 or (>= 0x2648 and <= 0x2653) or 0x267F or 0x2693 or 0x26A1 or 0x26AA or
+                0x26AB or 0x26BD or 0x26BE or 0x26C4 or 0x26C5 or 0x26CE or 0x26D4 or 0x26EA or 0x26F2 or
+                0x26F3 or 0x26F5 or 0x26FA or 0x26FD or 0x2705 or 0x270A or 0x270B or 0x2728 or 0x274C or
+                0x274E or (>= 0x2753 and <= 0x2755) or 0x2757 or (>= 0x2795 and <= 0x2797) or 0x27B0 or
+                0x27BF or 0x2B1B or 0x2B1C or 0x2B50 or 0x2B55)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private sealed record Face(string Path, TrueTypeFont Program)
     {
-        internal bool Has(int codePoint) => Program.GetGlyph(codePoint) != 0;
+        internal bool Has(int codePoint) =>
+            Program.GetGlyph(codePoint) is var glyph and not 0 && Program.HasOutline(glyph);
     }
 }
 
@@ -304,4 +350,5 @@ internal sealed class FontFallback
 /// Where to look for the characters the main font lacks, or <see langword="null"/> when it draws
 /// the run as it is written.
 /// </param>
-internal readonly record struct FontSelection(PdfFont Font, int Ascent, string[] LookAlikes, FontFallback? Fallback);
+internal readonly record struct FontSelection(
+    PdfFont Font, int Ascent, IReadOnlyList<string> LookAlikes, FontFallback? Fallback);

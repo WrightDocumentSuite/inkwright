@@ -131,6 +131,7 @@ public static class PdfAProfile
             Language = options.Language,
         };
 
+        CleanInformation(document);
         metadata.CopyFrom(document.Info);
         metadata.CreationDate ??= DateTimeOffset.Now;
         metadata.ModificationDate ??= metadata.CreationDate;
@@ -148,6 +149,20 @@ public static class PdfAProfile
 
         document.Catalog.Set(PdfName.Get("Lang"), PdfValue.TextString(options.Language));
         document.MarkChanged(document.CatalogId);
+    }
+
+    /// <summary>
+    /// Takes out of the information dictionary what the packet cannot repeat after it, such as the
+    /// line break U+000B in a title that came from Word.
+    /// </summary>
+    private static void CleanInformation(PdfDocument document)
+    {
+        foreach (PdfName entry in (ReadOnlySpan<PdfName>)
+            [PdfNames.Title, PdfNames.Author, PdfNames.Subject, PdfNames.Keywords, PdfNames.Creator])
+        {
+            if (document.Info.Dictionary.GetTextString(entry) is { } text && XmlText.Clean(text) is var clean && clean != text)
+                document.Info.Dictionary.Set(entry, PdfValue.TextString(clean));
+        }
     }
 
     /// <summary>

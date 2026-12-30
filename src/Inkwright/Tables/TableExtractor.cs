@@ -378,21 +378,21 @@ internal static class TableExtractor
 
     private sealed class DisjointSet
     {
-        private readonly int[] parent;
-        private readonly byte[] rank;
+        private readonly int[] _parent;
+        private readonly byte[] _rank;
 
         internal DisjointSet(int count)
         {
-            parent = Enumerable.Range(0, count).ToArray();
-            rank = new byte[count];
+            _parent = Enumerable.Range(0, count).ToArray();
+            _rank = new byte[count];
         }
 
         internal int Find(int item)
         {
-            while (parent[item] != item)
+            while (_parent[item] != item)
             {
-                parent[item] = parent[parent[item]];
-                item = parent[item];
+                _parent[item] = _parent[_parent[item]];
+                item = _parent[item];
             }
             return item;
         }
@@ -403,14 +403,14 @@ internal static class TableExtractor
             int b = Find(right);
             if (a == b)
                 return;
-            if (rank[a] < rank[b])
-                parent[a] = b;
-            else if (rank[a] > rank[b])
-                parent[b] = a;
+            if (_rank[a] < _rank[b])
+                _parent[a] = b;
+            else if (_rank[a] > _rank[b])
+                _parent[b] = a;
             else
             {
-                parent[b] = a;
-                rank[a]++;
+                _parent[b] = a;
+                _rank[a]++;
             }
         }
     }

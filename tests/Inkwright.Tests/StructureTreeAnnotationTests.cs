@@ -595,4 +595,33 @@ public class StructureTreeAnnotationTests
         Assert.True(mcid < parents.Count);
         Assert.Equal(expectedOwner, parents[mcid].AsReference);
     }
+
+    [Fact]
+    public void ACellSaysHowMuchOfTheTableItCovers()
+    {
+        using var document = PdfDocument.Create();
+        PdfPage page = document.Pages.Add(PageSize.A4);
+        var builder = new StructureTreeBuilder(document);
+        StructureElement row = builder.AddRoot("Document").Add("Table").Add("TR");
+        StructureElement header = row.Add("TH");
+        header.ColumnSpan = 2;
+        header.RowSpan = 3;
+        header.HeaderScope = TableHeaderScope.Both;
+        StructureElement plain = row.Add("TD");
+        foreach (StructureElement cell in new[] { header, plain })
+            cell.AddContent(page.Id, builder.NextMarkedContentId(page));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => plain.ColumnSpan = 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => plain.RowSpan = -1);
+        builder.Build();
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        IReadOnlyList<PdfStructureNode> cells = reloaded.Structure[0].Children[0].Children[0].Children;
+        PdfDictionary attributes = cells[0].Dictionary.GetDictionary(PdfName.Get("A"))!;
+        Assert.Equal("Table", attributes.GetName(PdfName.Get("O"))!.Value);
+        Assert.Equal("Both", attributes.GetName(PdfName.Get("Scope"))!.Value);
+        Assert.Equal(2, attributes.GetInteger(PdfName.Get("ColSpan")));
+        Assert.Equal(3, attributes.GetInteger(PdfName.Get("RowSpan")));
+        Assert.False(cells[1].Dictionary.ContainsKey(PdfName.Get("A")));
+    }
 }

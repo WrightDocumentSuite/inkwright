@@ -1,5 +1,6 @@
 using Inkwright.Cos;
 using Inkwright.Fonts;
+using Inkwright.Tests;
 using Xunit;
 
 namespace Inkwright.Forms.Tests;
@@ -68,5 +69,38 @@ public sealed class UnicodeAppearanceTests
         Assert.Throws<InvalidOperationException>(form.Flatten);
         Assert.Single(form);
         Assert.Single(document.Pages[0].Annotations);
+    }
+
+    [Fact]
+    public void AMarkThatOnlySaysHowToDrawASignNeedsNoGlyph()
+    {
+        using var fonts = new TestFont();
+        using var document = PdfDocument.Create();
+        PdfForm form = PdfForm.OpenOrCreate(document);
+        form.AppearanceFont = document.Fonts.Embed(fonts.Install("Any", "ok ❤").PathOf("Any"));
+        PdfFormField field = form.AddTextField(document.Pages.Add(), PdfRectangle.FromSize(30, 600, 300, 30), "name");
+
+        field.SetValue("ok ❤\uFE0F");
+        form.Flatten();
+
+        using PdfDocument flat = PdfDocument.Load(document.ToArray());
+        Assert.Equal("ok ❤", flat.Pages[0].ExtractText().Trim());
+    }
+
+    [Fact]
+    public void HalfOfAnEmojiIsShownAsAnUnknownCharacter()
+    {
+        using var fonts = new TestFont();
+        using var document = PdfDocument.Create();
+        PdfForm form = PdfForm.OpenOrCreate(document);
+        form.AppearanceFont = document.Fonts.Embed(fonts.Install("Any", "ok \uFFFD").PathOf("Any"));
+        PdfFormField field = form.AddTextField(document.Pages.Add(), PdfRectangle.FromSize(30, 600, 300, 30), "name");
+
+        field.SetValue("ok \uD83D");
+        Assert.Equal("ok \uFFFD", field.Value);
+        form.Flatten();
+
+        using PdfDocument flat = PdfDocument.Load(document.ToArray());
+        Assert.Equal("ok \uFFFD", flat.Pages[0].ExtractText().Trim());
     }
 }

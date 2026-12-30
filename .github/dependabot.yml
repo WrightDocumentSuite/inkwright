@@ -6,6 +6,19 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    groups:
+      # The runner and the framework only work in matching versions.
+      tests:
+        patterns:
+          - "xunit*"
+          - "Microsoft.NET.Test.Sdk"
+    ignore:
+      # The generator must load in the compilers of its users, see Directory.Packages.props.
+      - dependency-name: "Microsoft.CodeAnalysis*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Ships with the package and follows the .NET version the package targets.
+      - dependency-name: "System.Security.Cryptography.Pkcs"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

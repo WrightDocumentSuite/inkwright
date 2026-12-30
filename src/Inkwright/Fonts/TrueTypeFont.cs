@@ -146,6 +146,14 @@ public sealed class TrueTypeFont
         return end <= start ? (0, 0) : (start, end - start);
     }
 
+    /// <summary>
+    /// Whether a glyph has a shape of its own. Colour fonts keep their emoji as pictures, which the
+    /// text of a page does not show, and leave the outline empty.
+    /// </summary>
+    /// <param name="glyph">The glyph index.</param>
+    internal bool HasOutline(ushort glyph) =>
+        HasTable("CFF ") || (HasTable("glyf") && GetGlyphRange(glyph).Length > 0);
+
     /// <summary>The glyphs a composite glyph is built from.</summary>
     /// <param name="glyph">The glyph index.</param>
     internal List<ushort> GetComponents(ushort glyph)
@@ -371,6 +379,7 @@ public sealed class TrueTypeFont
         int tables = BinaryPrimitives.ReadUInt16BigEndian(cmap[2..]);
         int best = -1;
         int bestScore = -1;
+        bool symbols = false;
 
         for (int i = 0; i < tables; i++)
         {
@@ -398,6 +407,7 @@ public sealed class TrueTypeFont
             {
                 bestScore = score;
                 best = offset;
+                symbols = (platform, encoding) is (3, 0);
             }
         }
 
@@ -405,7 +415,25 @@ public sealed class TrueTypeFont
             return map;
 
         ReadSubtable(cmap[best..], map);
+        if (symbols)
+            AddTypedCodes(map);
+
         return map;
+    }
+
+    /// <summary>
+    /// Lets the signs of a symbol font be asked for by the characters they are typed with. Such a font
+    /// keeps them in the private use area, U+F000 and up, while documents hold the plain characters:
+    /// a tick in Wingdings is the letter "ü". The no-break space stays what it is everywhere else,
+    /// because Wingdings has a small square under its code.
+    /// </summary>
+    private static void AddTypedCodes(Dictionary<int, ushort> map)
+    {
+        for (int code = 0x20; code <= 0xFF; code++)
+        {
+            if (code != 0xA0 && map.TryGetValue(0xF000 + code, out ushort glyph))
+                map.TryAdd(code, glyph);
+        }
     }
 
     private static void ReadSubtable(ReadOnlySpan<byte> table, Dictionary<int, ushort> map)

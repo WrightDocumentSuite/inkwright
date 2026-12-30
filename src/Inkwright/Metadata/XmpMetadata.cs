@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -382,5 +381,5 @@ public sealed class XmpMetadata
         }
     }
 
-    private static string Escape(string value) => SecurityElement.Escape(value) ?? string.Empty;
+    private static string Escape(string value) => XmlText.Escape(value);
 }

@@ -3,6 +3,53 @@
 Notable user-visible changes are recorded here. The project follows semantic versioning while its
 public API is pre-1.0; breaking changes are called out explicitly.
 
+## 0.3.2 — 2026-12-31
+
+### Added
+
+- `PdfFontFallback` finds other fonts for the characters a font lacks, such as emoji in text set in
+  Calibri. `Split` cuts text into pieces that one font each can draw, and `Measure` gives the width of
+  the whole. See [Characters a Font Lacks](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/text.md#characters-a-font-lacks).
+- `PdfFont.CountCodes` says how many codes a text is written as, which is what letter spacing counts.
+- `StructureElement.ColumnSpan`, `RowSpan` and `HeaderScope` say how much of a table a cell covers and
+  what a header cell is for.
+
+### Changed
+
+- **A table cell that has content and starts past the last column stops the report with a
+  `LayoutException`.** It was left out without a word, so a total could be missing from an invoice.
+  Add a column, or check the spans of the row. Empty cells there are still ignored.
+- Chinese and Japanese punctuation stays with its text: a full stop or a closing bracket no longer starts
+  a line, and an opening bracket no longer ends one. Lines of such text can break elsewhere than before. See
+  [Text](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/layout.md#text).
+- Tagged reports write `Scope` on header cells and `ColSpan` on wide ones. PDF/UA asks for the first, and
+  without the second a screen reader names the wrong columns after a wide cell.
+- Joiners, direction marks and variation selectors are written only if the font has an empty glyph
+  without width for them. They printed as boxes, question marks, gaps or, in Segoe UI Emoji, as signs.
+- A character outside the basic plane, such as an emoji, prints as one `?` in a built-in font and is
+  measured as one. It was written as two and measured as a space.
+- Reports, stamps and notes also look for missing characters in Segoe UI Emoji, Noto Emoji and fonts of
+  signs, Thai and Devanagari, and pass over fonts that hold emoji only as colored pictures.
+- `Inkwright` and `Inkwright.Signing` need `System.Security.Cryptography.Pkcs` 10.0.16 or later.
+
+### Fixed
+
+- Text in Wingdings, Webdings and Symbol prints the signs of the font. Every one of them came out as a
+  box unless the text used the private codes U+F020 to U+F0FF.
+- `FindText` and `RedactText` work on pages with an emoji or another character outside the basic plane.
+  Any search on such a page failed with `ArgumentException`, whatever the phrase.
+- Half of an emoji, left by cutting a string at a fixed length, no longer raises `ArgumentException`
+  when it is drawn, measured or searched for.
+- XMP metadata stays valid XML when a title or another property holds a control character, like the line
+  break U+000B of Word. The packet was unreadable, and `PdfAProfile.Apply` refused the document.
+- `ExportXfdf` writes comments that hold U+FFFE or U+FFFF; it failed with `ArgumentException`.
+- `SaveIncremental` writes the new date and producer into the XMP metadata too. Only the document information
+  got them, so a PDF/A-1 file stopped conforming with any update made a second or more after it was saved.
+- `PdfUaProfile.Declare` for PDF/UA-2 followed by `SaveIncremental` keeps the namespace it adds to the
+  structure tree root; it was missing from the file.
+- `ExtractText` and `ToMarkdown` keep the parts of an emoji and the accents of a letter in order. On lines
+  of more than 16 letters they could change places.
+
 ## 0.3.1 — 2026-12-29
 
 ### Fixed

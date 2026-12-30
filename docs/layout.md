@@ -82,8 +82,11 @@ Some places look like a break and are none:
 - **A hyphen, dash or slash at the start of a word** belongs to what follows: `-5` and `--output` stay
   whole. Inside a word the line may end after it.
 - **A change of style inside a word.** `text.Span("Ink").Span("wright", bold)` is one word.
+- **Chinese and Japanese punctuation.** A full stop, a comma, a closing bracket or an iteration mark
+  never starts a line; it takes the character before it along. An opening bracket or a currency sign
+  never ends one. The signs are those of Word's default setting, so small kana may start a line.
 
-There is no hyphenation, and no rule that keeps CJK punctuation from the start of a line.
+There is no hyphenation, and punctuation does not hang into the margin.
 
 Style is an immutable record, so inheritance is free and identical styles compare by value. One text
 object is emitted per line, and consecutive fragments of the same style are merged into one show
@@ -108,17 +111,26 @@ The first font with every letter of the run is taken, or else the one with the m
 the run's font still lacks comes from other installed fonts one character at a time: Chinese
 letters, emoji, or a lone sign such as `₽` or `✓`. The same goes for characters missing from an
 installed font that the style names, like Segoe UI above. Fonts whose licence forbids embedding are
-passed over. Text the built-in fonts cover still embeds nothing.
+passed over, and so are fonts that keep emoji only as colored pictures, such as Noto Color Emoji.
+Text the built-in fonts cover still embeds nothing.
+
+For single characters these families are searched in this order: Arial, DejaVu Sans, Liberation Sans,
+Noto Sans, Segoe UI, Segoe UI Symbol, Segoe UI Emoji, Noto Emoji, Noto Sans Symbols, Noto Sans
+Symbols 2, Symbola, Leelawadee UI, Noto Sans Thai, Nirmala UI, Noto Sans Devanagari, SimSun, Microsoft
+YaHei, Noto Sans CJK SC and JP, Yu Gothic, Malgun Gothic, Arial Unicode MS. Emoji come from Segoe UI
+Emoji or Noto Emoji whenever one of them is installed, in one color. An emoji made of several, like a
+family or a hand with a skin tone, prints as its parts side by side.
 
 - **On a machine without fonts**, such as a minimal container, all these characters print as `?`,
   and no exception is raised. Install fonts there: on Debian and Ubuntu `fonts-liberation`, drawn
   like the built-in fonts, together with `fonts-dejavu-core`, which adds `₽` and other signs. Or
   ship a font file with the application: `TextStyle.Default.Font(document.Fonts.Embed("MyFont.ttf"))`.
 - **A character that no installed font has** prints as `?`, or as an empty box if its run has moved
-  to an installed font.
+  to an installed font. Half of an emoji, left by cutting a string at a fixed length, is one of them.
 - **Line breaks can differ between machines** with different fonts. Pass a font when the output has
   to be the same everywhere. A font passed with `TextStyle.Font(font)` is never replaced, not even
-  for a single character; `font.Supports(codePoint)` tells beforehand what it covers.
+  for a single character; `font.Supports(codePoint)` tells beforehand what it covers. To give such text
+  emoji, cut it with [`PdfFontFallback`](text.md#characters-a-font-lacks) and add a span for each piece.
 - **Hebrew and Arabic** letters are printed from left to right and are not joined.
 
 A custom element that calls `LayoutContext.ResolveFont(style)` gets the font of the style; the call
@@ -145,8 +157,8 @@ container.Table(table =>
 ```
 
 A cell with a column span takes the width of all the columns it covers, and the next cell starts after
-them. Cells of a row that start beyond the last column are left out, so check the spans when a value
-is missing from the output.
+them. A cell with content that starts beyond the last column has no place to stand, so the report stops
+with a `LayoutException` that names the row and the cell. Empty cells there are ignored.
 
 Header rows repeat at the top of every page the table occupies. Their state is reset before each
 page — otherwise the repeat would come out empty because text in a cell remembers how much it already

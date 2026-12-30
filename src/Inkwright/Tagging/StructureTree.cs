@@ -3,6 +3,19 @@ using Inkwright.Cos;
 
 namespace Inkwright.Tagging;
 
+/// <summary>Which cells of a table a header cell speaks for (ISO 32000-1, Table 349).</summary>
+public enum TableHeaderScope
+{
+    /// <summary>The cells of its row.</summary>
+    Row,
+
+    /// <summary>The cells of its column.</summary>
+    Column,
+
+    /// <summary>The cells of its row and of its column.</summary>
+    Both,
+}
+
 /// <summary>
 /// One node of the logical structure tree (ISO 32000-1 §14.7). A node either holds other nodes or
 /// points at the marked-content sequences on a page that make up its content.
@@ -36,6 +49,34 @@ public sealed class StructureElement
 
     /// <summary>The language of this subtree, as a BCP 47 tag.</summary>
     public string? Language { get; set; }
+
+    /// <summary>
+    /// How many columns a <c>TH</c> or <c>TD</c> covers. A reader counts columns by it, so without it
+    /// the cells after a wide one belong to the wrong headers.
+    /// </summary>
+    public int ColumnSpan
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+            field = value;
+        }
+    } = 1;
+
+    /// <summary>How many rows a <c>TH</c> or <c>TD</c> covers.</summary>
+    public int RowSpan
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+            field = value;
+        }
+    } = 1;
+
+    /// <summary>Which cells a <c>TH</c> is the header of. PDF/UA asks every header cell to say so.</summary>
+    public TableHeaderScope? HeaderScope { get; set; }
 
     /// <summary>The nodes below this one.</summary>
     public IReadOnlyList<StructureElement> Children => _children;
@@ -334,6 +375,9 @@ public sealed class StructureTreeBuilder
         if (!string.IsNullOrEmpty(element.Language))
             dictionary.Set(PdfNames.Lang, PdfValue.TextString(element.Language));
 
+        if (TableAttributes(element) is { } attributes)
+            dictionary.Set(PdfNames.A, PdfValue.Dictionary(attributes));
+
         var kids = new PdfArray();
         PdfObjectId page = FirstContentPage(element);
 
@@ -371,6 +415,27 @@ public sealed class StructureTreeBuilder
 
         _document.SetObject(id, PdfValue.Dictionary(dictionary));
         return id;
+    }
+
+    /// <summary>What a cell says about its place in the table, or nothing when it is a plain one.</summary>
+    private static PdfDictionary? TableAttributes(StructureElement element)
+    {
+        if (element is { ColumnSpan: 1, RowSpan: 1, HeaderScope: null })
+            return null;
+
+        var attributes = new PdfDictionary(4);
+        attributes.Set(PdfNames.O, PdfValue.Name("Table"));
+
+        if (element.HeaderScope is { } scope)
+            attributes.Set(PdfName.Get("Scope"), PdfValue.Name(scope.ToString()));
+
+        if (element.ColumnSpan > 1)
+            attributes.Set(PdfName.Get("ColSpan"), PdfValue.Integer(element.ColumnSpan));
+
+        if (element.RowSpan > 1)
+            attributes.Set(PdfName.Get("RowSpan"), PdfValue.Integer(element.RowSpan));
+
+        return attributes;
     }
 
     private static PdfObjectId FirstContentPage(StructureElement element)

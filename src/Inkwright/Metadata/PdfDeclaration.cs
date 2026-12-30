@@ -168,5 +168,5 @@ public static class PdfDeclarations
             ? parsed
             : null;
 
-    private static string Escape(string value) => new XText(value).ToString();
+    private static string Escape(string value) => new XText(XmlText.Clean(value)).ToString();
 }

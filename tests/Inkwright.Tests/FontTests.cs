@@ -174,7 +174,10 @@ public class FontTests
             if (code == 0x7F || char.IsSurrogate((char)code))
                 continue;
 
-            bool written = code == '?' || font.Encode(((char)code).ToString())[0] != '?';
+            // A joiner or a direction mark shows nothing by itself and is not written at all.
+            byte[] codes = font.Encode(((char)code).ToString());
+            Assert.Equal(PdfFont.IsInvisible(code) ? 0 : 1, codes.Length);
+            bool written = code == '?' || (codes.Length > 0 && codes[0] != '?');
             Assert.True(written == font.Supports(code), $"U+{code:X4} is written {written} but supported {!written}.");
         }
 

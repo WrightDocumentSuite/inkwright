@@ -108,7 +108,7 @@ public static class PdfUaProfile
         root.Set(PdfName.Get("Namespaces"), PdfValue.Array(namespaces));
         roots[0].Dictionary.Set(PdfName.Get("NS"), reference);
         document.MarkChanged(roots[0].Id);
-        PdfValue tree = document.Catalog.Get(PdfName.Get("StructTreeRoot"));
+        PdfValue tree = document.Catalog[PdfName.Get("StructTreeRoot")];
         if (tree.IsReference)
             document.MarkChanged(tree.AsReference);
         document.InvalidateStructure();

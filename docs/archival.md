@@ -97,6 +97,10 @@ Saving does not desynchronize metadata. When an information dictionary is presen
 `xmp:MetadataDate`, `pdf:Producer`) if the packet contains them. Otherwise an archival file would stop
 conforming to Part 1 (§6.7.3, DocInfo and XMP agreement) on any re-save.
 
+XML cannot hold most control characters, and one of them would make the whole packet unreadable. They do
+turn up: a line break inside a title in Word is U+000B. The packet gets a space instead, and `Apply`
+writes the same text into the information dictionary so that the two agree.
+
 ## Validation
 
 `Apply` validates the document and refuses to place a claim the document cannot support:

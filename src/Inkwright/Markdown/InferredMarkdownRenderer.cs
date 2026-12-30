@@ -13,16 +13,16 @@ internal sealed partial class InferredMarkdownRenderer(
     MarkdownExportOptions options,
     MarkdownExportDiagnostics diagnostics)
 {
-    private readonly List<PageLayout> pages = [];
-    private double bodyFontSize;
-    private double[] headingSizes = [];
+    private readonly List<PageLayout> _pages = [];
+    private double _bodyFontSize;
+    private double[] _headingSizes = [];
 
     internal int SkippedPages { get; private set; }
 
     internal string Render()
     {
         ReadPages();
-        IReadOnlyList<TextLayoutLine> allLines = pages.SelectMany(page => page.Layout.Lines).ToArray();
+        IReadOnlyList<TextLayoutLine> allLines = _pages.SelectMany(page => page.Layout.Lines).ToArray();
         if (allLines.Count == 0)
         {
             diagnostics.Add(
@@ -32,15 +32,15 @@ internal sealed partial class InferredMarkdownRenderer(
             return "\n";
         }
 
-        bodyFontSize = FindBodyFontSize(allLines);
-        headingSizes = FindHeadingSizes(allLines, bodyFontSize);
+        _bodyFontSize = FindBodyFontSize(allLines);
+        _headingSizes = FindHeadingSizes(allLines, _bodyFontSize);
         diagnostics.Add(
             MarkdownExportWarningKind.StructureApproximated,
             "Columns and Markdown structure were inferred from glyph geometry because the PDF is untagged.",
             "Inferred layout");
 
         var output = new StringBuilder();
-        foreach (PageLayout page in pages)
+        foreach (PageLayout page in _pages)
             RenderPage(page.Layout.Lines, output);
 
         if (output.Length == 0)
@@ -65,7 +65,7 @@ internal sealed partial class InferredMarkdownRenderer(
             try
             {
                 IReadOnlyList<PdfLetter> letters = page.ExtractLetters(extraction);
-                pages.Add(new PageLayout(pageIndex, TextLayoutAnalyzer.Analyze(page.CropBox, letters)));
+                _pages.Add(new PageLayout(pageIndex, TextLayoutAnalyzer.Analyze(page.CropBox, letters)));
             }
             catch (Exception exception) when (MarkdownExporter.IsRecoverableContentException(exception))
             {
@@ -168,7 +168,7 @@ internal sealed partial class InferredMarkdownRenderer(
             if (rows.Count > 0)
             {
                 double verticalGap = rows[^1].Bounds.Bottom - line.Bounds.Top;
-                if (verticalGap > Math.Max(12, bodyFontSize * 1.6))
+                if (verticalGap > Math.Max(12, _bodyFontSize * 1.6))
                     break;
             }
 
@@ -178,7 +178,7 @@ internal sealed partial class InferredMarkdownRenderer(
         if (rows.Count < 2)
             return false;
 
-        double tolerance = Math.Max(6, bodyFontSize * 0.7);
+        double tolerance = Math.Max(6, _bodyFontSize * 0.7);
         var clusters = new List<ColumnCluster>();
         foreach (TextLayoutLine row in rows)
         {
@@ -256,16 +256,16 @@ internal sealed partial class InferredMarkdownRenderer(
             return 0;
 
         double size = RoundFontSize(line.FontSize);
-        for (int i = 0; i < headingSizes.Length; i++)
+        for (int i = 0; i < _headingSizes.Length; i++)
         {
-            if (Math.Abs(headingSizes[i] - size) <= 0.26)
+            if (Math.Abs(_headingSizes[i] - size) <= 0.26)
                 return Math.Min(4, i + 1);
         }
 
-        if (line.IsBold && line.FontSize >= bodyFontSize * 1.03 && text.Length <= 100 &&
+        if (line.IsBold && line.FontSize >= _bodyFontSize * 1.03 && text.Length <= 100 &&
             text.Any(char.IsLetter))
         {
-            return Math.Min(4, headingSizes.Length + 1);
+            return Math.Min(4, _headingSizes.Length + 1);
         }
 
         return 0;
@@ -277,7 +277,7 @@ internal sealed partial class InferredMarkdownRenderer(
             return false;
 
         double gap = previous.Bounds.Bottom - next.Bounds.Top;
-        return gap <= Math.Max(9, bodyFontSize * 0.9);
+        return gap <= Math.Max(9, _bodyFontSize * 0.9);
     }
 
     private static void AppendContinuedLine(StringBuilder paragraph, string line)
@@ -429,13 +429,13 @@ internal sealed partial class InferredMarkdownRenderer(
 
     private sealed class ColumnCluster(double position)
     {
-        private double total = position;
+        private double _total = position;
         internal int Count { get; private set; } = 1;
-        internal double Position => total / Count;
+        internal double Position => _total / Count;
 
         internal void Add(double value)
         {
-            total += value;
+            _total += value;
             Count++;
         }
     }

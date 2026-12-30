@@ -25,9 +25,15 @@ internal sealed class TestFont : IDisposable
     /// <param name="characters">The characters it has; each gets a square glyph.</param>
     /// <param name="restricted">Whether its licence forbids embedding.</param>
     /// <param name="ascender">The height above the baseline in units of 1/1000 em.</param>
-    internal TestFont Install(string family, string characters, bool restricted = false, int ascender = 900)
+    /// <param name="hollow">Characters it has a code for and no outline, as a font of coloured pictures does.</param>
+    /// <param name="flat">Characters it has that take no room, such as marks and joiners.</param>
+    /// <param name="symbols">Whether it says that its codes are signs of its own, as Wingdings does.</param>
+    internal TestFont Install(
+        string family, string characters, bool restricted = false, int ascender = 900, string hollow = "", string flat = "",
+        bool symbols = false)
     {
-        byte[] font = Build(family.Replace(" ", string.Empty, StringComparison.Ordinal), characters, restricted, ascender);
+        string name = family.Replace(" ", string.Empty, StringComparison.Ordinal);
+        byte[] font = Build(name, characters + hollow + flat, restricted, ascender, Codes(hollow), Codes(flat), symbols);
         return InstallFile(family, font);
     }
 
@@ -46,6 +52,10 @@ internal sealed class TestFont : IDisposable
     /// <param name="family">The family it answers to.</param>
     internal string PathOf(string family) => _files[family];
 
+    /// <summary>Where the file of a family is, or <see langword="null"/> when it is not installed.</summary>
+    /// <param name="family">The family looked for.</param>
+    internal string? Find(string family) => _files.GetValueOrDefault(family);
+
     /// <summary>Makes a document see these fonts instead of the ones on the machine.</summary>
     /// <param name="document">The document.</param>
     internal FontFallback AttachTo(PdfDocument document) =>
@@ -57,30 +67,38 @@ internal sealed class TestFont : IDisposable
     private string? Locate(string family, bool bold, bool italic)
     {
         Asked.Add(family + (bold ? " bold" : string.Empty) + (italic ? " italic" : string.Empty));
-        return _files.GetValueOrDefault(family);
+        return Find(family);
     }
 
-    private static byte[] Build(string name, string characters, bool restricted, int ascender)
+    private static int[] Codes(string characters) =>
+        [.. characters.EnumerateRunes().Select(rune => rune.Value).Distinct().Order()];
+
+    private static byte[] Build(
+        string name, string characters, bool restricted, int ascender, int[] hollow, int[] flat, bool symbols)
     {
-        int[] codes = [.. characters.EnumerateRunes().Select(rune => rune.Value).Distinct().Order()];
+        int[] codes = Codes(characters);
         int glyphs = codes.Length + 1;
         byte[] square = Square();
 
         var tables = new SortedDictionary<string, byte[]>(StringComparer.Ordinal)
         {
             ["OS/2"] = Table(96, (4, 400), (6, 5), (8, restricted ? 2 : 0), (68, ascender), (70, -200), (74, ascender), (76, 200), (88, 700)),
-            ["cmap"] = CharacterMap(codes),
-            ["glyf"] = [.. Enumerable.Range(0, glyphs).SelectMany(_ => square)],
+            ["cmap"] = CharacterMap(codes, symbols),
+            ["glyf"] = [.. Enumerable.Range(0, glyphs).SelectMany(glyph => Drawn(glyph) ? square : [])],
             ["head"] = Head(),
             ["hhea"] = Table(36, (0, 1), (4, ascender), (6, -200), (10, 600), (34, glyphs)),
-            ["hmtx"] = Repeat(glyphs, 4, (0, 600), (2, 50)),
-            ["loca"] = [.. Enumerable.Range(0, glyphs + 1).SelectMany(i => LongBytes((uint)(i * square.Length)))],
+            ["hmtx"] = [.. Enumerable.Range(0, glyphs).SelectMany(glyph => Table(4, (0, Wide(glyph) ? 600 : 0), (2, 50)))],
+            ["loca"] = [.. Enumerable.Range(0, glyphs + 1).SelectMany(
+                glyph => LongBytes((uint)(Enumerable.Range(0, glyph).Count(Drawn) * square.Length)))],
             ["maxp"] = Table(32, (0, 1), (4, glyphs), (6, 4), (8, 1), (14, 2)),
             ["name"] = Names(name),
             ["post"] = Table(32, (0, 3)),
         };
 
         return Assemble(tables);
+
+        bool Drawn(int glyph) => glyph == 0 || !hollow.Contains(codes[glyph - 1]);
+        bool Wide(int glyph) => glyph == 0 || !flat.Contains(codes[glyph - 1]);
     }
 
     /// <summary>A square 500 units wide, standing on the baseline.</summary>
@@ -95,13 +113,13 @@ internal sealed class TestFont : IDisposable
         return head;
     }
 
-    private static byte[] CharacterMap(int[] codes)
+    private static byte[] CharacterMap(int[] codes, bool symbols)
     {
         byte[] map = new byte[12 + 16 + (codes.Length * 12)];
         Span<byte> span = map;
         BinaryPrimitives.WriteUInt16BigEndian(span[2..], 1);
         BinaryPrimitives.WriteUInt16BigEndian(span[4..], 3);
-        BinaryPrimitives.WriteUInt16BigEndian(span[6..], 10);
+        BinaryPrimitives.WriteUInt16BigEndian(span[6..], (ushort)(symbols ? 0 : 10));
         BinaryPrimitives.WriteUInt32BigEndian(span[8..], 12);
         BinaryPrimitives.WriteUInt16BigEndian(span[12..], 12);
         BinaryPrimitives.WriteUInt32BigEndian(span[16..], (uint)(map.Length - 12));
@@ -163,9 +181,6 @@ internal sealed class TestFont : IDisposable
 
         return table;
     }
-
-    private static byte[] Repeat(int count, int length, params (int Offset, int Value)[] fields) =>
-        [.. Enumerable.Range(0, count).SelectMany(_ => Table(length, fields))];
 
     private static byte[] LongBytes(uint value)
     {

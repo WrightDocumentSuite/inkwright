@@ -7,12 +7,12 @@ namespace Inkwright.Text;
 /// </summary>
 internal sealed class TextClipRegion
 {
-    private readonly TextClipPath[] paths;
+    private readonly TextClipPath[] _paths;
 
     private TextClipRegion(PdfRectangle bounds, TextClipPath[] paths)
     {
         Bounds = bounds;
-        this.paths = paths;
+        _paths = paths;
     }
 
     internal PdfRectangle Bounds { get; }
@@ -22,17 +22,17 @@ internal sealed class TextClipRegion
     internal TextClipRegion Intersect(TextPath path, bool evenOdd)
     {
         if (Bounds.IsEmpty || path.IsEmpty)
-            return new TextClipRegion(default, paths);
+            return new TextClipRegion(default, _paths);
 
         if (path.TryGetAxisAlignedRectangle(out PdfRectangle rectangle))
-            return new TextClipRegion(Bounds.Intersect(rectangle), paths);
+            return new TextClipRegion(Bounds.Intersect(rectangle), _paths);
 
         PdfRectangle intersection = Bounds.Intersect(path.Bounds);
         if (intersection.IsEmpty)
-            return new TextClipRegion(default, paths);
+            return new TextClipRegion(default, _paths);
 
-        var updated = new TextClipPath[paths.Length + 1];
-        paths.CopyTo(updated, 0);
+        var updated = new TextClipPath[_paths.Length + 1];
+        _paths.CopyTo(updated, 0);
         updated[^1] = new TextClipPath(path.Subpaths, evenOdd);
         return new TextClipRegion(intersection, updated);
     }
@@ -48,7 +48,7 @@ internal sealed class TextClipRegion
         if (!Bounds.IntersectsWith(glyphBounds))
             return false;
 
-        foreach (TextClipPath path in paths)
+        foreach (TextClipPath path in _paths)
         {
             if (!path.Intersects(glyph, glyphBounds))
                 return false;
@@ -137,32 +137,32 @@ internal sealed class TextPath(IReadOnlyList<PdfPoint[]> subpaths)
 internal sealed class TextPathBuilder
 {
     private const int CurveSegments = 12;
-    private readonly List<List<PdfPoint>> subpaths = [];
-    private List<PdfPoint>? current;
+    private readonly List<List<PdfPoint>> _subpaths = [];
+    private List<PdfPoint>? _current;
 
-    internal bool IsEmpty => subpaths.Count == 0;
+    internal bool IsEmpty => _subpaths.Count == 0;
 
     internal void MoveTo(PdfPoint point)
     {
-        current = [point];
-        subpaths.Add(current);
+        _current = [point];
+        _subpaths.Add(_current);
     }
 
     internal void LineTo(PdfPoint point)
     {
         EnsureCurrent(point);
-        current!.Add(point);
+        _current!.Add(point);
     }
 
     internal void CurveTo(PdfPoint control1, PdfPoint control2, PdfPoint end)
     {
         EnsureCurrent(end);
-        PdfPoint start = current![^1];
+        PdfPoint start = _current![^1];
         for (int i = 1; i <= CurveSegments; i++)
         {
             double t = (double)i / CurveSegments;
             double u = 1 - t;
-            current.Add(new PdfPoint(
+            _current.Add(new PdfPoint(
                 (u * u * u * start.X) + (3 * u * u * t * control1.X) +
                 (3 * u * t * t * control2.X) + (t * t * t * end.X),
                 (u * u * u * start.Y) + (3 * u * u * t * control1.Y) +
@@ -172,8 +172,8 @@ internal sealed class TextPathBuilder
 
     internal void Close()
     {
-        if (current is { Count: > 1 } && current[0] != current[^1])
-            current.Add(current[0]);
+        if (_current is { Count: > 1 } && _current[0] != _current[^1])
+            _current.Add(_current[0]);
     }
 
     internal void Rectangle(PdfRectangle rectangle, PdfMatrix transform)
@@ -182,8 +182,8 @@ internal sealed class TextPathBuilder
         PdfPoint bottomRight = transform.Transform(new PdfPoint(rectangle.Right, rectangle.Bottom));
         PdfPoint topRight = transform.Transform(rectangle.TopRight);
         PdfPoint topLeft = transform.Transform(new PdfPoint(rectangle.Left, rectangle.Top));
-        current = [bottomLeft, bottomRight, topRight, topLeft, bottomLeft];
-        subpaths.Add(current);
+        _current = [bottomLeft, bottomRight, topRight, topLeft, bottomLeft];
+        _subpaths.Add(_current);
     }
 
     internal void Polygon(params PdfPoint[] points)
@@ -191,15 +191,15 @@ internal sealed class TextPathBuilder
         if (points.Length < 3)
             return;
 
-        current = [.. points];
-        if (current[0] != current[^1])
-            current.Add(current[0]);
-        subpaths.Add(current);
+        _current = [.. points];
+        if (_current[0] != _current[^1])
+            _current.Add(_current[0]);
+        _subpaths.Add(_current);
     }
 
     internal TextPath BuildAndReset()
     {
-        PdfPoint[][] completed = subpaths
+        PdfPoint[][] completed = _subpaths
             .Where(path => path.Count >= 2)
             .Select(path => path.ToArray())
             .ToArray();
@@ -212,22 +212,22 @@ internal sealed class TextPathBuilder
         Reset();
         foreach (PdfPoint[] subpath in path.Subpaths)
         {
-            current = [.. subpath];
-            subpaths.Add(current);
+            _current = [.. subpath];
+            _subpaths.Add(_current);
         }
     }
 
     internal void Reset()
     {
-        subpaths.Clear();
-        current = null;
+        _subpaths.Clear();
+        _current = null;
     }
 
-    internal PdfPoint CurrentPoint => current is { Count: > 0 } ? current[^1] : PdfPoint.Origin;
+    internal PdfPoint CurrentPoint => _current is { Count: > 0 } ? _current[^1] : PdfPoint.Origin;
 
     private void EnsureCurrent(PdfPoint point)
     {
-        if (current is null)
+        if (_current is null)
             MoveTo(point);
     }
 }

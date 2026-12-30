@@ -229,7 +229,13 @@ public class PdfAConformanceTests
     [Fact]
     public void KeepsAPartOneFileWithinPdf14AcrossAnIncrementalUpdate()
     {
-        byte[] bytes = BuildArchival(PdfAConformance.A1B, out _);
+        // A file from last year: were it as young as the update, a metadata packet that the update
+        // forgot to write would still carry the right date.
+        using PdfDocument document = Fresh(out _);
+        document.Info.CreationDate = document.Info.ModificationDate = DateTimeOffset.Now.AddYears(-1);
+        PdfAProfile.Apply(document, PdfAConformance.A1B, new PdfAOptions { Language = "en" });
+        byte[] bytes = document.ToArray(new PdfSaveOptions { UpdateModificationDate = false });
+        Assert.Empty(PdfAProfile.Validate(bytes, PdfAConformance.A1B));
 
         using PdfDocument reloaded = PdfDocument.Load(bytes);
         reloaded.Pages[0].Annotations.AddNote(new PdfPoint(500, 700), "Amended a year later", "Archivist");

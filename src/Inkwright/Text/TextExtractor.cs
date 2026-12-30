@@ -191,11 +191,10 @@ public static class TextExtractor
 
         foreach (List<PdfLetter> line in lines)
         {
-            line.Sort((a, b) => a.Origin.X.CompareTo(b.Origin.X));
             current.Clear();
 
             double previousEnd = double.NaN;
-            foreach (PdfLetter letter in line)
+            foreach (PdfLetter letter in LetterOrder.LeftToRight(line))
             {
                 if (!double.IsNaN(previousEnd))
                 {

@@ -170,7 +170,8 @@ internal static class Xfdf
     /// Escapes the characters XML cannot carry (ISO 19444-1 §5.8.2). A PDF string is a string of
     /// bytes with no character interpretation, so it may hold codes that no XML document may
     /// contain at all; the standard spells those the way PDF itself does, as an octal escape.
-    /// Tab, line feed and carriage return are left alone, because XML can carry them.
+    /// Tab, line feed and carriage return are left alone, because XML can carry them. U+FFFE and
+    /// U+FFFF have no such escape, and as no character is meant by them, U+FFFD goes in their place.
     /// </summary>
     /// <param name="text">The text as the dictionary holds it.</param>
     internal static string Escape(string text)
@@ -185,7 +186,7 @@ internal static class Xfdf
             if (c < 0x20 && c is not ('\t' or '\n' or '\r'))
                 escaped.Append('\\').Append(Convert.ToString(c, 8).PadLeft(3, '0'));
             else
-                escaped.Append(c);
+                escaped.Append(c is '\uFFFE' or '\uFFFF' ? '\uFFFD' : c);
         }
 
         return escaped.ToString();
@@ -220,7 +221,7 @@ internal static class Xfdf
     {
         foreach (char c in text)
         {
-            if (c < 0x20 && c is not ('\t' or '\n' or '\r'))
+            if (c is (< ' ' and not ('\t' or '\n' or '\r')) or '\uFFFE' or '\uFFFF')
                 return true;
         }
 

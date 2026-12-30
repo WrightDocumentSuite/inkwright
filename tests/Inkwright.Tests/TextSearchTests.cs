@@ -1,3 +1,6 @@
+using System.Text;
+using Inkwright.Content;
+using Inkwright.Redaction;
 using Inkwright.Text;
 using Xunit;
 
@@ -41,6 +44,55 @@ public class TextSearchTests
 
         Assert.Single(TextSearch.Find(letters, "cafe"));
         Assert.Single(TextSearch.Find(letters, "caf\u00E9"));
+    }
+
+    [Theory]
+    [InlineData("Total", "Total")]
+    [InlineData("100", "100")]
+    [InlineData("😀", "😀")]
+    [InlineData("😀 resume", "😀 r\u00E9sum\u00E9")]
+    [InlineData("👍", null)]
+    // A character outside the basic plane that is a base and its mark, the same as é is.
+    [InlineData("\U0001109A", "\U0001109A")]
+    [InlineData("\U00011099\U000110BA", "\U0001109A")]
+    public void APageWithAnEmojiIsSearchedLikeAnyOther(string phrase, string? expected)
+    {
+        IReadOnlyList<PdfTextMatch> matches =
+            TextSearch.Find(Line("Total 100 😀 r\u00E9sum\u00E9 \U0001109A end"), phrase);
+
+        Assert.Equal(expected, matches.Select(match => match.Text).SingleOrDefault());
+        Assert.All(matches, match => Assert.Equal(match.Letters.Count, match.Text.EnumerateRunes().Count(rune => rune.Value != ' ')));
+    }
+
+    [Fact]
+    public void HalfOfAnEmojiInThePhraseOrOnThePageFindsNothingAndStopsNothing()
+    {
+        Assert.Empty(TextSearch.Find(Line("Total 100"), "100 \uD83D"));
+        Assert.Empty(TextSearch.Find(Line("Total 😀 100"), "\uDE00"));
+
+        // The character map of a damaged file can give a glyph any code, half of a pair included.
+        List<PdfLetter> letters = Line("Total x 100");
+        letters[5] = new PdfLetter("\uD83D", letters[5].Origin, 6, 12, 12, "F1", 0);
+        Assert.Single(TextSearch.Find(letters, "100"));
+        Assert.Single(TextSearch.Find(letters, "total"));
+    }
+
+    [Fact]
+    public void AWordIsTakenOffAPageThatHasAnEmoji()
+    {
+        using var fonts = new TestFont();
+        using var document = PdfDocument.Create();
+        PdfPage page = document.Pages.Add();
+        using (ContentCanvas canvas = ContentCanvas.ForPage(page))
+        {
+            canvas.DrawText("keep 😀 secret", 72, 700, document.Fonts.Embed(fonts.Install("Any", "kepscrt 😀").PathOf("Any")), 12);
+            canvas.Commit();
+        }
+
+        page.RedactText("secret", new PdfRedactionOptions { FillColor = PdfColor.Black });
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        Assert.Equal("keep 😀", reloaded.Pages[0].ExtractText().Trim());
     }
 
     [Fact]
@@ -117,15 +169,15 @@ public class TextSearchTests
         var letters = new List<PdfLetter>(text.Length);
         double x = 100;
 
-        foreach (char c in text)
+        foreach (Rune rune in text.EnumerateRunes())
         {
-            if (c == ' ')
+            if (rune.Value == ' ')
             {
                 x += 10;
                 continue;
             }
 
-            letters.Add(new PdfLetter(c.ToString(), new PdfPoint(x, y), 6, 12, 12, "F1", 0));
+            letters.Add(new PdfLetter(rune.ToString(), new PdfPoint(x, y), 6, 12, 12, "F1", 0));
             x += 6;
         }
 

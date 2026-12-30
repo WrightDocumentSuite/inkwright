@@ -1,3 +1,5 @@
+using Inkwright.Tagging;
+
 namespace Inkwright.Layout.Elements;
 
 /// <summary>
@@ -63,7 +65,15 @@ public sealed class TableElement : LayoutElement
     /// <inheritdoc />
     public override SpacePlan Measure(LayoutSize available, LayoutContext context)
     {
-        if (_columns.Count == 0 || (_index >= _bodyRows.Count && _headerRows.Count == 0))
+        if (_columns.Count == 0)
+        {
+            foreach (TableRow row in _headerRows.Concat(_bodyRows))
+                RefuseToLose(row, 0, new LayoutSize(available.Width, available.Height), context);
+
+            return SpacePlan.Empty();
+        }
+
+        if (_index >= _bodyRows.Count && _headerRows.Count == 0)
             return SpacePlan.Empty();
 
         double[] widths = Distribute(available.Width);
@@ -224,9 +234,11 @@ public sealed class TableElement : LayoutElement
         double height = finished is null ? row.MinHeight : 0;
         double room = Math.Max(0, availableHeight - CellPadding.Vertical);
         bool ends = true;
+        int shown = 0;
 
         for (int i = 0, column = 0; i < row.Cells.Count && column < widths.Length; column += row.Spans[i], i++)
         {
+            shown = i + 1;
             if (finished is not null && finished[i])
                 continue;
 
@@ -240,7 +252,29 @@ public sealed class TableElement : LayoutElement
             ends &= plan.Kind != SpacePlanKind.Partial || row.Cells[i].CutsAtOwnHeight(room);
         }
 
+        RefuseToLose(row, shown, new LayoutSize(widths.Sum(), room), context);
         return height > availableHeight + 0.01 ? RowPlan.None : new RowPlan(height, ends);
+    }
+
+    /// <summary>
+    /// Stops the report when a cell with something in it starts past the last column. There is no
+    /// place to draw it, and a table that leaves out a value without a word is worse than none.
+    /// </summary>
+    private void RefuseToLose(TableRow row, int shown, LayoutSize room, LayoutContext context)
+    {
+        for (int i = shown; i < row.Cells.Count; i++)
+        {
+            if (row.Cells[i].Measure(room, context).Kind == SpacePlanKind.Empty)
+                continue;
+
+            string place = _headerRows.IndexOf(row) is var header and >= 0
+                ? $"Header row {header + 1}"
+                : $"Row {_bodyRows.IndexOf(row) + 1}";
+            string columns = _columns.Count == 1 ? "1 column" : $"{_columns.Count} columns";
+            throw new LayoutException(
+                $"{place} of the table has more cells than fit into its {columns}: cell {i + 1} starts past the last one " +
+                "and would be lost. Add a column, or check the spans of the cells before it.");
+        }
     }
 
     private void DrawRow(
@@ -264,6 +298,13 @@ public sealed class TableElement : LayoutElement
             // A finished cell still gets its box and its place in the structure tree, or the rest of
             // the row would slide into the wrong columns.
             using IDisposable cell = context.GroupOrNothing(cellTag);
+            if (context.Tagging?.Current is { } element)
+            {
+                element.ColumnSpan = Math.Min(row.Spans[i], widths.Length - column);
+                if (cellTag == "TH")
+                    element.HeaderScope = TableHeaderScope.Column;
+            }
+
             bool draws = finished is null || !finished[i];
 
             if (canvas is not null)
@@ -353,7 +394,10 @@ public sealed class TableRow
     /// <summary>The least height the row may take, in points.</summary>
     public double MinHeight { get; set; }
 
-    /// <summary>Appends a cell. One that starts past the last column of the table is left out.</summary>
+    /// <summary>
+    /// Appends a cell. One with content that starts past the last column of the table stops the
+    /// report with a <see cref="LayoutException"/>.
+    /// </summary>
     /// <param name="columnSpan">How many columns the cell covers.</param>
     public Container AddCell(int columnSpan = 1)
     {

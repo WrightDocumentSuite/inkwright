@@ -51,6 +51,19 @@ and other tree shapes remain the caller's responsibility; validation rejects a r
 meet UA-2's requirement. This prevents a UA-2 metadata claim on a PDF 1.7 file from passing the local
 validator. A downgrade requires rebuilding the document under the earlier profile, not just editing XMP.
 
+## Table Cells
+
+A reader tells the columns of a table by counting its cells, so a wide cell has to say how many it
+covers, and PDF/UA wants every `TH` to say what it is the header of. Tagged reports write both: header
+rows get `Scope /Column`, and a cell with a column span gets `ColSpan`. In a tree of your own, set them
+on the element:
+
+```csharp
+StructureElement header = row.Add("TH");
+header.HeaderScope = TableHeaderScope.Row;
+header.ColumnSpan = 2;                     // RowSpan works the same way
+```
+
 ## What Is Checked
 
 ### Document as a Whole

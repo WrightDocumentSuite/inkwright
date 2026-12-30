@@ -121,7 +121,7 @@ internal static class TextLayoutAnalyzer
 
         foreach (PhysicalRow row in rows)
         {
-            row.Letters.Sort((left, right) => left.Origin.X.CompareTo(right.Origin.X));
+            row.Letters = LetterOrder.LeftToRight(row.Letters);
             row.Cells.AddRange(SplitCells(row.Letters));
         }
 
@@ -349,7 +349,7 @@ internal static class TextLayoutAnalyzer
     private sealed class PhysicalRow(double baseline)
     {
         internal double Baseline { get; } = baseline;
-        internal List<PdfLetter> Letters { get; } = [];
+        internal List<PdfLetter> Letters { get; set; } = [];
         internal List<TextLayoutCell> Cells { get; } = [];
     }
 }

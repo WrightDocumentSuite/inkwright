@@ -1,4 +1,5 @@
 using System.Text;
+using Inkwright.Annotations;
 using Inkwright.Cos;
 using Inkwright.Text;
 using Xunit;
@@ -205,4 +206,46 @@ public sealed class FieldDrawingTests
     }
 
     private static string Squeeze(string text) => text.Replace(" ", string.Empty, StringComparison.Ordinal);
+
+    [Fact]
+    public void AWidgetWithAValueOfItsOwnShowsTheValueOfItsField()
+    {
+        // A value belongs to the field. Some producers leave another in one of its widgets, and a
+        // program that believes it shows two answers to the same question.
+        using var document = PdfDocument.Create();
+        PdfPage page = document.Pages.Add();
+        PdfForm.OpenOrCreate(document).AddTextField(page, PdfRectangle.FromSize(30, 600, 200, 30), "name", "shared");
+        PdfName kids = PdfName.Get("Kids");
+        PdfDictionary field = PdfForm.Open(document)!["name"]!.Dictionary;
+        PdfDictionary acroForm = document.Catalog.GetDictionary(PdfName.Get("AcroForm"))!;
+        PdfObjectId fieldId = acroForm.GetArray(PdfName.Get("Fields"))![0].AsReference;
+
+        var widgets = new PdfArray();
+        foreach ((string own, int y) in new[] { ("shared", 600), ("stale", 500) })
+        {
+            var widget = new PdfDictionary();
+            widget.Set(PdfNames.Type, PdfValue.Name("Annot"));
+            widget.Set(PdfNames.Subtype, PdfValue.Name("Widget"));
+            widget.Set(PdfName.Get("Rect"), PdfValue.Array(PdfRectangle.FromSize(30, y, 200, 30).ToArray()));
+            widget.Set(PdfName.Get("Parent"), PdfValue.Reference(fieldId));
+            widget.Set(PdfName.Get("V"), PdfValue.TextString(own));
+            widgets.Add(PdfValue.Reference(document.AddObject(PdfValue.Dictionary(widget))));
+        }
+
+        foreach (string entry in new[] { "Rect", "AP", "Subtype", "MK", "P" })
+            field.Remove(PdfName.Get(entry));
+        field.Set(kids, PdfValue.Array(widgets));
+        page.Dictionary.Set(PdfName.Get("Annots"), PdfValue.Array([.. widgets]));
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        PdfForm form = PdfForm.Open(reloaded)!;
+        Assert.Equal("shared", Assert.Single(form).Value);
+        Assert.Equal(2, form["name"]!.Widgets.Count);
+        Assert.DoesNotContain("stale", reloaded.ExportXfdf(PdfExchangeContent.Fields), StringComparison.Ordinal);
+
+        form["name"]!.SetValue("answer");
+        form.Flatten();
+        using PdfDocument flat = PdfDocument.Load(reloaded.ToArray());
+        Assert.Equal(["answer", "answer"], flat.Pages[0].ExtractText().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()));
+    }
 }

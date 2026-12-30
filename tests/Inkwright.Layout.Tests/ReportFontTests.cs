@@ -241,6 +241,63 @@ public sealed class ReportFontTests
         Assert.Contains("Отчёт за декабрь", reloaded.Pages[0].ExtractText(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void EmojiInAReportComeFromTheEmojiFont()
+    {
+        using TestFont fonts = new TestFont()
+            .Install("Arial", Latin + Russian).Install("Segoe UI Emoji", "😀👍❤\uFE0F");
+        using PdfDocument document = Render(fonts, page => page.Content().Text("Готово 👍❤\uFE0F ok", TextStyle.Default.FontFamily("Arial")));
+
+        Assert.Equal("Готово 👍❤ ok", document.Pages[0].ExtractText().Trim());
+        Assert.Equal(["Arial", "SegoeUIEmoji"], FontsOf(document));
+
+        // Three glyphs of 6.6 points: the mark that asks for a coloured heart takes no room.
+        IReadOnlyList<PdfLetter> letters = document.Pages[0].ExtractLetters();
+        Assert.Equal(3 * 6.6, letters.First(letter => letter.Text == "k").Origin.X - letters.First(letter => letter.Text == "❤").Origin.X, 2);
+    }
+
+    [Theory]
+    [InlineData("", "?")]
+    [InlineData("\uFFFD", "\uFFFD")]
+    public void AStringCutInTheMiddleOfAnEmojiDoesNotStopTheReport(string signs, string shown)
+    {
+        string cut = "Well done 😀"[..11];
+        using TestFont fonts = new TestFont().Install("Arial", Latin + Russian + signs);
+        using PdfDocument document = Render(fonts, page =>
+        {
+            page.Header().Text(cut);
+            page.Content().Column(column =>
+            {
+                column.Item().Bookmark(cut).Text(cut + " again");
+                column.Item().Width(20).Text(cut);
+                column.Item().Text("Готово " + cut, TextStyle.Default.LetterSpacing(1).Justify());
+            });
+        });
+
+        Assert.Contains($"Well done {shown} again", document.Pages[0].ExtractText(), StringComparison.Ordinal);
+        Assert.Equal("Well done \uFFFD", document.Outline!.Items[0].Title);
+    }
+
+    [Theory]
+    [InlineData(PdfAConformance.A1B)]
+    [InlineData(PdfAConformance.A2B)]
+    public void ATitleWithTheLineBreakOfWordPassesAsPdfA(PdfAConformance conformance)
+    {
+        string? path = SystemFonts.Find("Arial") ?? SystemFonts.Find("DejaVu Sans");
+        Assert.SkipWhen(path is null, "PDF/A needs an embeddable font.");
+
+        using var document = PdfDocument.Create();
+        document.Info.Title = "Report\u000Bfor December";
+        Report.Create()
+            .Page(page => page.Content().Text("Report", TextStyle.Default.Font(document.Fonts.Embed(path))))
+            .Render(document);
+
+        PdfAProfile.Apply(document, conformance);
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        Assert.Equal("Report for December", reloaded.Info.Title);
+        Assert.Empty(PdfAProfile.Validate(reloaded, conformance));
+    }
+
     private static PdfDocument Render(TestFont fonts, Action<PageDescriptor> describe)
     {
         using var document = PdfDocument.Create();

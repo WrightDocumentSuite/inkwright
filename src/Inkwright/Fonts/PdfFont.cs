@@ -59,18 +59,50 @@ public abstract class PdfFont
     {
         ArgumentNullException.ThrowIfNull(text);
 
+        // Half of a surrogate pair is read as U+FFFD, here and in Encode: a string cut in the middle
+        // of an emoji is no reason to give up the document it stands in.
         double total = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            int codePoint = char.ConvertToUtf32(text, i);
-            if (char.IsHighSurrogate(text[i]))
-                i++;
-
-            total += GetWidth(codePoint);
-        }
+        foreach (Rune rune in text.EnumerateRunes())
+            total += GetWidth(rune.Value);
 
         return total * fontSize / 1000;
     }
+
+    /// <summary>
+    /// How many codes <see cref="Encode"/> writes for a text. Letter spacing is added once for each of
+    /// them, so the width of spaced text is its <see cref="Measure"/> plus the spacing times this.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    public int CountCodes(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        int count = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (Shows(rune.Value))
+                count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Whether anything is written for a code point. A mark that shows nothing by itself is written
+    /// only where that is so: a font that lacks it prints a box, one that gives it the width of a
+    /// letter prints a gap, and the emoji font of Windows draws a sign for the joiner of an emoji.
+    /// </summary>
+    /// <param name="codePoint">The Unicode code point.</param>
+    private protected virtual bool Shows(int codePoint) => !IsInvisible(codePoint);
+
+    /// <summary>
+    /// Whether a code point only tells a program what to do with the text around it: a joiner, a
+    /// direction mark, a place to break a line, a variation selector or a tag.
+    /// </summary>
+    /// <param name="codePoint">The Unicode code point.</param>
+    internal static bool IsInvisible(int codePoint) => codePoint >= 0x034F && codePoint is
+        0x034F or 0x061C or 0x180E or (>= 0x200B and <= 0x200F) or (>= 0x202A and <= 0x202E) or
+        (>= 0x2060 and <= 0x206F) or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF or (>= 0xE0000 and <= 0xE0FFF);
 
     /// <summary>
     /// Brings what the document holds of the font up to date with the letters drawn so far. Called
@@ -127,19 +159,23 @@ public sealed class Standard14PdfFont : PdfFont
         ArgumentNullException.ThrowIfNull(text);
 
         byte[] bytes = new byte[text.Length];
-        for (int i = 0; i < text.Length; i++)
-            bytes[i] = (byte)EncodeChar(text[i]);
+        int length = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (Shows(rune.Value))
+                bytes[length++] = (byte)(rune.IsBmp ? EncodeChar((char)rune.Value) : '?');
+        }
 
-        return bytes;
+        return length == bytes.Length ? bytes : bytes[..length];
     }
 
     /// <inheritdoc />
     public override int GetWidth(int codePoint)
     {
-        if (codePoint > 0xFFFF)
-            return _metrics.GetWidth("space");
+        if (!Shows(codePoint))
+            return 0;
 
-        int code = EncodeChar((char)codePoint);
+        int code = codePoint > 0xFFFF ? '?' : EncodeChar((char)codePoint);
         string? glyph = _encoding.GetGlyphName(code);
         return glyph is null ? _metrics.GetWidth("space") : _metrics.GetWidth(glyph);
     }
@@ -281,13 +317,12 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
         ArgumentNullException.ThrowIfNull(text);
 
         var bytes = new List<byte>(text.Length * 2);
-        for (int i = 0; i < text.Length; i++)
+        foreach (Rune rune in text.EnumerateRunes())
         {
-            int codePoint = char.ConvertToUtf32(text, i);
-            if (char.IsHighSurrogate(text[i]))
-                i++;
+            if (!Shows(rune.Value))
+                continue;
 
-            ushort glyph = Register(codePoint);
+            ushort glyph = Register(rune.Value);
             bytes.Add((byte)(glyph >> 8));
             bytes.Add((byte)glyph);
         }
@@ -296,10 +331,15 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
     }
 
     /// <inheritdoc />
-    public override int GetWidth(int codePoint) => _font.GetAdvanceWidthPerMille(_font.GetGlyph(codePoint));
+    public override int GetWidth(int codePoint) =>
+        Shows(codePoint) ? _font.GetAdvanceWidthPerMille(_font.GetGlyph(codePoint)) : 0;
 
     /// <inheritdoc />
     public override bool Supports(int codePoint) => _font.GetGlyph(codePoint) != 0;
+
+    private protected override bool Shows(int codePoint) =>
+        !IsInvisible(codePoint) ||
+        (_font.GetGlyph(codePoint) is var glyph and not 0 && _font.GetAdvanceWidth(glyph) == 0 && !_font.HasOutline(glyph));
 
     private ushort Register(int codePoint)
     {

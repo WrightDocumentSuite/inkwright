@@ -3,6 +3,7 @@ using Inkwright.Annotations;
 using Inkwright.Content;
 using Inkwright.Cos;
 using Inkwright.Layout;
+using Inkwright.Layout.Elements;
 using Inkwright.Metadata;
 using Inkwright.Tagging;
 using Xunit;
@@ -91,6 +92,25 @@ public class PdfUaTests
             .GetArray(PdfName.Get("Namespaces"))!);
         Assert.DoesNotContain(PdfUaProfile.Violations(PdfUaProfile.Validate(reloaded, PdfUaConformance.Ua2)),
             problem => problem.Clause is "6.1" or "8.2.5.2" or "8.2.2");
+    }
+
+    [Fact]
+    public void Ua2DeclarationAppendedToAFileNamesTheNamespaceOnTheTreeToo()
+    {
+        using var original = PdfDocument.Create();
+        Report.Create().Page(page =>
+        {
+            page.Tagged("en");
+            page.Content().Text("Tagged");
+        }).Render(original);
+        using PdfDocument document = PdfDocument.Load(original.ToArray());
+        PdfUaProfile.Declare(document, PdfUaConformance.Ua2, "An accessible document");
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToIncrementalArray());
+
+        Assert.Equal("http://iso.org/pdf2/ssn", Assert.Single(StructureReader.Read(reloaded)).NamespaceName);
+        Assert.Single(reloaded.Catalog.GetDictionary(PdfName.Get("StructTreeRoot"))!
+            .GetArray(PdfName.Get("Namespaces"))!);
     }
 
     [Fact]
@@ -808,4 +828,35 @@ public class PdfUaTests
 
     private static PdfDictionary StructureRoot(PdfDocument document) =>
         document.Resolve(document.Catalog.Get(PdfName.Get("StructTreeRoot"))).AsDictionary!;
+
+    [Fact]
+    public void ATableOfAReportTellsAReaderWhichCellsAHeaderIsFor()
+    {
+        using var document = PdfDocument.Create();
+        Report.Create().Page(page =>
+        {
+            page.Tagged("en");
+            page.Content().Table(table =>
+            {
+                table.Columns(ColumnWidth.Fraction(1), ColumnWidth.Fraction(1), ColumnWidth.Fraction(1));
+                table.Header().Text("Item").Text("Count").Text("Price");
+                table.Row().Text("Bolt").Text("4").Text("10.00");
+                TableRowDescriptor total = table.Row();
+                total.Cell(2).Text("Total");
+                total.Cell(5).Text("40.00");
+            });
+        }).Render(document);
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        PdfStructureNode[] cells = [.. reloaded.Structure
+            .SelectMany(root => root.Descendants()).Where(node => node.Tag is "TH" or "TD")];
+
+        Assert.Equal(
+            ["TH Column 1", "TH Column 1", "TH Column 1", "TD - 1", "TD - 1", "TD - 1", "TD - 2", "TD - 1"],
+            cells.Select(cell => $"{cell.Tag} {Attribute(cell, "Scope").AsName?.Value ?? "-"} {Math.Max(1, Attribute(cell, "ColSpan").AsInteger)}"));
+        Assert.DoesNotContain(PdfUaProfile.Validate(reloaded, PdfUaConformance.Ua1), problem => problem.Clause == "7.5");
+
+        static PdfValue Attribute(PdfStructureNode cell, string name) =>
+            cell.Dictionary.GetDictionary(PdfName.Get("A"))?.Get(PdfName.Get(name)) ?? PdfValue.Null;
+    }
 }

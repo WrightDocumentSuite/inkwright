@@ -62,6 +62,75 @@ public sealed class TableSpanTests
         Assert.Equal(70, words.Length);
     }
 
+    [Fact]
+    public void AValuePastTheLastColumnStopsTheReport()
+    {
+        LayoutException lost = Assert.Throws<LayoutException>(() => Draw(row =>
+        {
+            foreach (string text in new[] { "a", "b", "c", "d", "1250" })
+                row.Text(text);
+        }));
+
+        Assert.Contains("Row 1 of the table", lost.Message, StringComparison.Ordinal);
+        Assert.Contains("its 4 columns: cell 5", lost.Message, StringComparison.Ordinal);
+
+        // A span that runs past the edge is cut there, but nothing can stand after it.
+        Assert.Throws<LayoutException>(() => Draw(row =>
+        {
+            row.Cell(4).Text("Total");
+            row.Text("1250");
+        }));
+    }
+
+    [Fact]
+    public void EmptyCellsPastTheLastColumnAreNoLoss()
+    {
+        using PdfDocument document = Draw(row =>
+        {
+            row.Cell(4).Text("Total");
+            row.Cell();
+            row.Text(string.Empty);
+        });
+
+        Assert.Equal("Total", document.Pages[0].ExtractText().Trim());
+    }
+
+    [Theory]
+    [InlineData(0, "Row 1 of the table has more cells than fit into its 0 columns: cell 1")]
+    [InlineData(1, "Header row 2 of the table has more cells than fit into its 1 column: cell 2")]
+    public void HeadersAndTablesWithoutColumnsAreCheckedAsWell(int columns, string message)
+    {
+        LayoutException lost = Assert.Throws<LayoutException>(() => Report.Create().Page(page =>
+            page.Content().Table(table =>
+            {
+                table.Columns([.. Enumerable.Repeat(ColumnWidth.Fraction(1), columns)]);
+                if (columns > 0)
+                {
+                    table.Header().Text("Item");
+                    table.Header().Text("Item").Text("Price");
+                }
+
+                table.Row().Text("Bolt");
+            })).ToArray());
+
+        Assert.StartsWith(message, lost.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALostValueIsFoundOnWhateverPageItsRowIs()
+    {
+        LayoutException lost = Assert.Throws<LayoutException>(() => Report.Create().Page(page =>
+            page.Content().Table(table =>
+            {
+                table.Columns(ColumnWidth.Fraction(1));
+                for (int i = 1; i <= 200; i++)
+                    table.Row().Text($"{i}");
+                table.Row().Text("201").Text("lost");
+            })).ToArray());
+
+        Assert.StartsWith("Row 201 ", lost.Message, StringComparison.Ordinal);
+    }
+
     private static PdfDocument Draw(Action<TableRowDescriptor> fill) =>
         PdfDocument.Load(Report.Create().Page(page =>
         {

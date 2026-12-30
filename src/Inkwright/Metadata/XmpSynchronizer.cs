@@ -28,7 +28,7 @@ internal static partial class XmpSynchronizer
         if (!options.SetProducer && !options.UpdateModificationDate)
             return;
 
-        PdfValue reference = document.Catalog.Get(PdfName.Get("Metadata"));
+        PdfValue reference = document.Catalog[PdfName.Get("Metadata")];
         if (document.Resolve(reference).AsStream is not { } stream)
             return;
 
@@ -71,7 +71,7 @@ internal static partial class XmpSynchronizer
     /// <summary>Swaps the property value whether the packet wrote it as an element or an attribute.</summary>
     private static string Replace(Regex property, string packet, string value)
     {
-        string escaped = System.Security.SecurityElement.Escape(value) ?? string.Empty;
+        string escaped = XmlText.Escape(value);
         return property.Replace(packet, match => $"{match.Groups[1]}{match.Groups[3]}{escaped}{match.Groups[2]}{match.Groups[4]}");
     }
 }

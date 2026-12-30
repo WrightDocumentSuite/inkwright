@@ -385,4 +385,28 @@ public class TextExtractionTests
         Assert.NotEmpty(letters);
         Assert.All(letters, letter => Assert.Null(letter.MarkedContentId));
     }
+
+    [Theory]
+    [InlineData("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466")]
+    [InlineData("\U0001F469\U0001F3FD\u200D\U0001F4BB")]
+    [InlineData("\u0439\u0301\u0308")]
+    public void ALetterMadeOfSeveralKeepsTheirOrderInALongLine(string letter)
+    {
+        // The parts that take no room start where the next letter does. Sorting by place alone may
+        // swap them, and does so once a line has more than sixteen letters.
+        const string Flat = "\u200D\U0001F3FD\u0301\u0308";
+        string line = string.Join(' ', Enumerable.Repeat(letter + " word", 12));
+        using var fonts = new TestFont();
+        fonts.Install("Any", new string([.. line.Except(Flat)]) + "\U0001F468\U0001F469\U0001F467\U0001F466\U0001F4BB", flat: Flat, hollow: "\u200D");
+        using var document = PdfDocument.Create();
+        using (ContentCanvas canvas = ContentCanvas.ForPage(document.Pages.Add()))
+        {
+            canvas.DrawText(line, 20, 700, document.Fonts.Embed(fonts.PathOf("Any")), 6);
+            canvas.Commit();
+        }
+
+        using PdfDocument reloaded = PdfDocument.Load(document.ToArray());
+        Assert.Equal(line, reloaded.Pages[0].ExtractText().Trim());
+        Assert.Contains(line, reloaded.ToMarkdown().Text, StringComparison.Ordinal);
+    }
 }

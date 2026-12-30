@@ -112,7 +112,7 @@ public sealed class FontFallbackTests
         FontSelection selection = fonts.AttachTo(document).Select(Standard14Font.Helvetica, "Привет你好2 да");
 
         Assert.Equal("Arial", selection.Font.BaseFont);
-        List<(PdfFont Font, string Text)> pieces = selection.Fallback!.Split(selection, "Привет你好2");
+        List<PdfTextPiece> pieces = selection.Fallback!.Split(selection, "Привет你好2");
         Assert.Equal(["Привет", "你好", "2"], pieces.Select(piece => piece.Text));
         Assert.Equal(["Arial", "SimSun", "Arial"], pieces.Select(piece => piece.Font.BaseFont));
     }
@@ -132,7 +132,7 @@ public sealed class FontFallbackTests
         Assert.Null(selection.Fallback);
 
         FontSelection arial = document.Fonts.Fallback.Select(Standard14Font.Helvetica, "Привет");
-        List<(PdfFont Font, string Text)> pieces = document.Fonts.Fallback.Split(arial, "за\u0301мок😀");
+        List<PdfTextPiece> pieces = document.Fonts.Fallback.Split(arial, "за\u0301мок😀");
         Assert.Equal(["з", "а\u0301", "мок", "😀"], pieces.Select(piece => piece.Text));
         Assert.Equal(["Arial", "DejaVuSans", "Arial", "DejaVuSans"], pieces.Select(piece => piece.Font.BaseFont));
     }

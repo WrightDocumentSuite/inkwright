@@ -35,9 +35,11 @@ internal static class TextNormalizer
     /// <param name="text">The phrase to inspect.</param>
     public static bool HasMarks(string text)
     {
-        foreach (char c in text.Normalize(NormalizationForm.FormD))
+        // Character by character, because half of a surrogate pair makes the whole string impossible
+        // to normalise, and a phrase cut short may end in one.
+        foreach (Rune rune in text.EnumerateRunes())
         {
-            if (c > '\u007F' && CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark)
+            if (!rune.IsAscii && Decompose(rune).Any(IsMark))
                 return true;
         }
 
@@ -84,13 +86,19 @@ internal static class TextNormalizer
 
             if (options.ExpandLigatures && c is >= '\uFB00' and <= '\uFB4F')
             {
-                foreach (char part in c.ToString().Normalize(NormalizationForm.FormKC))
+                foreach (Rune part in c.ToString().Normalize(NormalizationForm.FormKC).EnumerateRunes())
                     AppendFolded(result, sources, part, i, foldDiacritics);
 
                 continue;
             }
 
-            AppendFolded(result, sources, c, i, foldDiacritics);
+            // The halves of a character outside the basic plane, an emoji for one, mean nothing apart:
+            // they are folded together, and a half on its own is no part of any character.
+            if (!Rune.TryGetRuneAt(text, i, out Rune rune))
+                rune = Rune.ReplacementChar;
+
+            AppendFolded(result, sources, rune, i, foldDiacritics);
+            i += rune.Utf16SequenceLength - 1;
         }
 
         return (result.ToString(), [.. sources]);
@@ -125,24 +133,27 @@ internal static class TextNormalizer
         _ => null,
     };
 
-    private static void AppendFolded(StringBuilder result, List<int> sources, char c, int source, bool fold)
+    private static void AppendFolded(StringBuilder result, List<int> sources, Rune rune, int source, bool fold)
     {
         // ASCII neither decomposes nor carries marks, which is the overwhelming majority of text.
-        if (c <= '\u007F')
+        if (rune.IsAscii)
         {
-            Append(result, sources, c, source);
+            Append(result, sources, (char)rune.Value, source);
             return;
         }
 
-        foreach (char part in c.ToString().Normalize(NormalizationForm.FormD))
+        foreach (char part in Decompose(rune))
         {
-            bool mark = CharUnicodeInfo.GetUnicodeCategory(part) == UnicodeCategory.NonSpacingMark;
-            if (fold && mark && !KeptMarks.Contains(part))
+            if (fold && IsMark(part) && !KeptMarks.Contains(part))
                 continue;
 
             Append(result, sources, part, source);
         }
     }
+
+    private static string Decompose(Rune rune) => rune.ToString().Normalize(NormalizationForm.FormD);
+
+    private static bool IsMark(char c) => CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark;
 
     private static void Append(StringBuilder result, List<int> sources, char c, int source)
     {

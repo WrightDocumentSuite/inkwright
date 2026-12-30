@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Inkwright.Cos;
+using Inkwright.Metadata;
 
 namespace Inkwright.Layout;
 
@@ -424,7 +425,7 @@ internal static partial class PdfARules
 
     private static void Compare(PdfAContext context, string packet, string entry, string? value)
     {
-        if (string.IsNullOrEmpty(value) || packet.Contains(System.Security.SecurityElement.Escape(value)!, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(value) || packet.Contains(XmlText.Escape(value), StringComparison.Ordinal))
             return;
 
         context.Report(

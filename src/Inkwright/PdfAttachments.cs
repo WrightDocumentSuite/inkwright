@@ -165,9 +165,9 @@ public sealed class PdfAttachments
     private static string BuildFacturXProperties(string fileName, string conformanceLevel) =>
         $"<rdf:Description rdf:about=\"\" xmlns:fx=\"{FacturXNamespace}\">\n" +
         $"      <fx:DocumentType>INVOICE</fx:DocumentType>\n" +
-        $"      <fx:DocumentFileName>{System.Security.SecurityElement.Escape(fileName)}</fx:DocumentFileName>\n" +
+        $"      <fx:DocumentFileName>{Metadata.XmlText.Escape(fileName)}</fx:DocumentFileName>\n" +
         $"      <fx:Version>1.0</fx:Version>\n" +
-        $"      <fx:ConformanceLevel>{System.Security.SecurityElement.Escape(conformanceLevel)}</fx:ConformanceLevel>\n" +
+        $"      <fx:ConformanceLevel>{Metadata.XmlText.Escape(conformanceLevel)}</fx:ConformanceLevel>\n" +
         "    </rdf:Description>";
 
     /// <summary>

@@ -520,6 +520,9 @@ internal sealed class AppearanceGenerator(PdfForm form)
 
     private PdfFont SelectFont(int[] characters)
     {
+        // A mark that shows nothing is left out by a font that has none.
+        characters = [.. characters.Where(code => !PdfFont.IsInvisible(code))];
+
         if (_form.AppearanceFont is { } requested)
         {
             if (requested.Document != _form.Document)

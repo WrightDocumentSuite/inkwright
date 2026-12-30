@@ -9,7 +9,8 @@ namespace Inkwright.Layout.Elements;
 /// A paragraph of styled runs. Lines are broken greedily at the points UAX #14 calls direct break
 /// opportunities — spaces, hyphens and the ends of CJK glyphs — and a paragraph that runs past the
 /// bottom of a page keeps its place so the rest continues on the next one. A no-break space, the
-/// minus of a number and a change of style in the middle of a word are no places to break a line.
+/// minus of a number and a change of style in the middle of a word are no places to break a line,
+/// nor is the place before a CJK full stop or after an opening bracket.
 /// </summary>
 public sealed class TextElement : LayoutElement
 {
@@ -424,10 +425,10 @@ public sealed class TextElement : LayoutElement
         bool glued = false;
         bool inWord = false;
 
-        foreach (Run run in _runs)
+        for (int i = 0; i < _runs.Count; i++)
         {
-            TextStyle style = Combine(BaseStyle, run.Style);
-            string text = run.Text ?? run.Resolve!(context.Pages);
+            TextStyle style = Combine(BaseStyle, _runs[i].Style);
+            string text = TextOf(_runs[i], context);
             FontSelection font = context.SelectFont(style, text);
 
             int index = 0;
@@ -450,9 +451,9 @@ public sealed class TextElement : LayoutElement
                 }
 
                 int start = index;
-                if (IsGap(c))
+                if (LineBreaks.IsGap(c))
                 {
-                    while (index < text.Length && IsGap(text[index]) && text[index] != '\n')
+                    while (index < text.Length && LineBreaks.IsGap(text[index]) && text[index] != '\n')
                         index++;
 
                     yield return Shape(text[start..index], font, style, isGap: true);
@@ -460,9 +461,9 @@ public sealed class TextElement : LayoutElement
                     continue;
                 }
 
-                if (IsNoBreakSpace(c))
+                if (LineBreaks.IsNoBreakSpace(c))
                 {
-                    while (index < text.Length && IsNoBreakSpace(text[index]))
+                    while (index < text.Length && LineBreaks.IsNoBreakSpace(text[index]))
                         index++;
 
                     yield return Shape(text[start..index], font, style, isGap: false) with { IsNoBreakSpace = true, IsGlued = glued, MayGoOn = true };
@@ -475,12 +476,13 @@ public sealed class TextElement : LayoutElement
                 bool ends = false;
                 while (index < text.Length && !char.IsWhiteSpace(text[index]) && !ends)
                 {
-                    ends = IsBreakAfter(text[index], inWord, index + 1 < text.Length ? text[index + 1] : ' ');
+                    char next = index + 1 < text.Length ? text[index + 1] : FirstAfter(i, context);
+                    ends = LineBreaks.IsAfter(text, index, inWord, next);
                     inWord = !ends && (inWord || char.IsLetterOrDigit(text[index]));
                     index++;
                 }
 
-                bool goesOn = !ends && (index == text.Length || !IsGap(text[index]));
+                bool goesOn = !ends && (index == text.Length || !LineBreaks.IsGap(text[index]));
                 Token word = Shape(text[start..index], font, style, isGap: false);
                 yield return glued || goesOn ? word with { IsGlued = glued, MayGoOn = goesOn } : word;
                 glued = goesOn;
@@ -497,7 +499,7 @@ public sealed class TextElement : LayoutElement
         if (isGap)
             return Token.Of(Piece(FontFallback.Drawable(font.Font, text), font.Font, font, style, isGap));
 
-        List<(PdfFont Font, string Text)> parts = font.Fallback.Split(font, text);
+        List<PdfTextPiece> parts = font.Fallback.Split(font, text);
         if (parts.Count == 1)
             return Token.Of(Piece(parts[0].Text, parts[0].Font, font, style, isGap));
 
@@ -511,24 +513,19 @@ public sealed class TextElement : LayoutElement
     private static Fragment Piece(string text, PdfFont drawn, FontSelection font, TextStyle style, bool isGap) =>
         new(text, drawn, font.Ascent, style, Measure(text, drawn, style), isGap);
 
-    private static bool IsGap(char c) => char.IsWhiteSpace(c) && !IsNoBreakSpace(c);
+    private static string TextOf(Run run, LayoutContext context) => run.Text ?? run.Resolve!(context.Pages);
 
-    /// <summary>The spaces that hold a line together: the plain one, the narrow one and the one as wide as a digit.</summary>
-    private static bool IsNoBreakSpace(char c) => c is '\u00A0' or '\u202F' or '\u2007';
+    /// <summary>The first character after a run, which a change of style does not separate from it.</summary>
+    private char FirstAfter(int run, LayoutContext context)
+    {
+        for (int i = run + 1; i < _runs.Count; i++)
+        {
+            if (TextOf(_runs[i], context) is [char first, ..])
+                return first;
+        }
 
-    /// <summary>
-    /// Whether a line may end after a character. A hyphen or a dash divides a word only after some of
-    /// it: at the start it is a minus or the mark of an option, and belongs to what follows.
-    /// </summary>
-    /// <param name="c">The character.</param>
-    /// <param name="inWord">Whether a letter or a digit of the same word precedes it.</param>
-    /// <param name="next">The character after it.</param>
-    private static bool IsBreakAfter(char c, bool inWord, char next) =>
-        IsDivider(c)
-            ? inWord && !IsDivider(next) && !IsNoBreakSpace(next)
-            : c is >= '\u4E00' and <= '\u9FFF' or >= '\u3040' and <= '\u30FF' && !IsNoBreakSpace(next);
-
-    private static bool IsDivider(char c) => c is '-' or '\u2013' or '\u2014' or '/';
+        return ' ';
+    }
 
     private static double Measure(string text, PdfFont font, TextStyle style)
     {
@@ -536,9 +533,8 @@ public sealed class TextElement : LayoutElement
         if (style.LetterSpacing == 0)
             return width;
 
-        // The spacing follows every code shown, and an embedded font shows a surrogate pair as one.
-        int codes = font is EmbeddedTrueTypeFont ? text.Length - text.Count(char.IsLowSurrogate) : text.Length;
-        return width + (style.LetterSpacing * codes);
+        // The spacing follows every code shown, and a surrogate pair is shown as one.
+        return width + (style.LetterSpacing * font.CountCodes(text));
     }
 
     private static TextStyle Combine(TextStyle baseStyle, TextStyle? style) => style ?? baseStyle;

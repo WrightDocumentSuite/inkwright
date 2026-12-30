@@ -20,8 +20,8 @@ Such a document embeds nothing and weighs a couple of kilobytes — but it is no
 everything must be embedded there.
 
 These fonts write WinAnsi, which is Western European letters and common typographic marks. Any other
-character that you draw with them comes out as `?`. Ask before drawing, or embed a font that covers
-the text:
+character that you draw with them comes out as `?`. Ask before drawing, embed a font that covers
+the text, or [find another font for what is missing](#characters-a-font-lacks):
 
 ```csharp
 bool covered = "Zażółć".EnumerateRunes().All(rune => helvetica.Supports(rune.Value));   // false
@@ -30,6 +30,49 @@ bool covered = "Zażółć".EnumerateRunes().All(rune => helvetica.Supports(rune
 Text that the library sets by itself does this on its own: reports, visible signatures, stamps,
 free-text notes and redaction labels move to an installed font when Helvetica is not enough.
 [Layout](layout.md#text-the-font-does-not-cover) lists the fonts and says what happens without them.
+
+## Characters a Font Lacks
+
+An embedded font prints an empty box for a character it does not have. Calibri and Arial have no emoji,
+no `✓` and no Chinese; Word and Excel take these from other fonts without saying so.
+`PdfFontFallback` does the same for text you draw yourself:
+
+```csharp
+var fallback = new PdfFontFallback(document);     // one for the whole document
+PdfFont calibri = document.Fonts.EmbedSystem("Calibri")!;
+
+double x = 72;
+foreach (PdfTextPiece piece in fallback.Split(calibri, "Done 👍 on time"))
+{
+    canvas.DrawText(piece.Text, x, 700, piece.Font, 12);
+    x += piece.Font.Measure(piece.Text, 12);
+}
+```
+
+`Measure` returns the width of the whole text the same way. Keep one object per document: it remembers
+which font had which character, and the first search may read several large files.
+
+- **Which font is taken.** The families you pass to `Split` come first, then the
+  [families for single characters](layout.md#text-the-font-does-not-cover) that reports use too. A font
+  that fits the style, bold or italic, is preferred.
+- **Your own files.** `PdfFontFallbackOptions.Locate` finds a file by family and style. Set it to look
+  in a folder of your application first. `Subset = false` embeds the found fonts whole.
+- **What no font has** stays in the piece of the original font and prints as before. Check it with
+  `piece.Font.Supports(codePoint)` when a missing character should be reported.
+- **The pieces need not add up to the text.** A line break and a blank the font lacks become a plain
+  space, a no-break hyphen a plain one, and joiners and direction marks that no glyph is needed for are
+  left out.
+
+Some characters only say how to treat the ones around them: joiners, direction marks, variation
+selectors. `Encode` writes one only if the font has an empty glyph without width for it, because
+any other glyph would print a box, a gap or a sign. Text copied from the page lacks the ones left out.
+
+Wingdings, Webdings and Symbol keep their signs under private codes, U+F000 and up, while a document
+holds the letters they were typed with: a tick in Wingdings is `ü`. Both ways of asking give the same
+sign, and text extracted from the page is what you passed.
+
+Half of a surrogate pair, which a string cut at a fixed length may end in, counts as one unknown
+character, U+FFFD. It raises no exception anywhere.
 
 ## Embedding and Subsetting
 
