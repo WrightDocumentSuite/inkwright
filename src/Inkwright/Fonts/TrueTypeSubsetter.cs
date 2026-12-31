@@ -129,7 +129,7 @@ internal static class TrueTypeSubsetter
                 tables.Add((tag, font.GetTable(tag).ToArray()));
         }
 
-        return Assemble(tables);
+        return Assemble(tables, compact: true);
     }
 
     /// <summary>The original program, whose glyphs are all of them.</summary>
@@ -139,8 +139,16 @@ internal static class TrueTypeSubsetter
         for (ushort glyph = 0; glyph < font.GlyphCount; glyph++)
             kept.Add(glyph);
 
-        return font.Data.ToArray();
+        return Standalone(font);
     }
+
+    /// <summary>
+    /// The font as a file of its own. One that comes from a collection is taken out of it: a PDF has
+    /// no way to say which of several fonts in a file is meant.
+    /// </summary>
+    /// <param name="font">The font.</param>
+    internal static byte[] Standalone(TrueTypeFont font) =>
+        font.IsInCollection ? Assemble([.. font.Tables()], font.IsCompactFontFormat) : font.Data.ToArray();
 
     private static void AddWithComponents(TrueTypeFont font, ushort glyph, SortedSet<ushort> keep, int depth)
     {
@@ -166,7 +174,7 @@ internal static class TrueTypeSubsetter
         return loca;
     }
 
-    private static byte[] Assemble(List<(string Tag, byte[] Data)> tables)
+    private static byte[] Assemble(List<(string Tag, byte[] Data)> tables, bool compact = false)
     {
         tables.Sort((a, b) => string.CompareOrdinal(a.Tag, b.Tag));
 
@@ -185,7 +193,7 @@ internal static class TrueTypeSubsetter
             total += Align(data.Length);
 
         byte[] file = new byte[total];
-        BinaryPrimitives.WriteUInt32BigEndian(file, 0x00010000);
+        BinaryPrimitives.WriteUInt32BigEndian(file, compact ? 0x4F54544Fu : 0x00010000u);
         BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(4), (ushort)count);
         BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(6), (ushort)searchRange);
         BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(8), (ushort)entrySelector);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Inkwright.Fonts;
@@ -7,8 +8,17 @@ namespace Inkwright.Fonts;
 /// stored inside each font in addition to its file name, then answers <see langword="null"/> when
 /// no exact family or known legacy alias is available.
 /// </summary>
+/// <remarks>
+/// A font answers to its name in every language it has one in: SimSun is also found as 宋体. A
+/// collection such as <c>msgothic.ttc</c> holds several fonts, and all of them are indexed. The path of
+/// one that is not the first ends with its number, <c>msgothic.ttc,2</c>;
+/// <see cref="TrueTypeFont.Load"/> and <see cref="PdfFontCollection.Embed(string, bool)"/> read it.
+/// </remarks>
 public static class SystemFonts
 {
+    /// <summary>Stands before the names of files in the index. No name of a font has it.</summary>
+    private const string FileMark = "/";
+
     private static readonly Dictionary<string, string> FamilyAliases = new(StringComparer.Ordinal)
     {
         ["timesroman"] = "timesnewroman",
@@ -34,26 +44,38 @@ public static class SystemFonts
     /// <param name="family">The family name, such as <c>Segoe UI</c>.</param>
     /// <param name="bold">Whether to prefer a bold face.</param>
     /// <param name="italic">Whether to prefer an italic face.</param>
-    /// <returns>The path of the best match, or <see langword="null"/> when nothing matches.</returns>
+    /// <returns>
+    /// The path of the best match, with the number of the font after a comma when it is not the first
+    /// in its file, or <see langword="null"/> when nothing matches.
+    /// </returns>
     public static string? Find(string family, bool bold = false, bool italic = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(family);
 
-        Dictionary<string, string> index = Index.Value;
+        return Find(Index.Value, family, bold, italic);
+    }
 
+    /// <summary>Looks a family up in an index; separated for deterministic tests.</summary>
+    internal static string? Find(Dictionary<string, string> index, string family, bool bold, bool italic)
+    {
         foreach (string key in FamilyKeys(family))
         {
-            foreach (string candidate in Candidates(key, bold, italic))
+            // What a font says about itself goes before the name of its file: simsunb.ttf is not the
+            // bold SimSun but another font, without the common characters.
+            foreach (string candidate in Candidates(key, bold, italic).Concat(FileCandidates(key, bold, italic)))
             {
                 if (index.TryGetValue(candidate, out string? path))
                     return path;
             }
 
             // Fall back to any face of the family, since a regular weight beats no font at all.
-            foreach ((string name, string path) in index)
+            foreach (string start in (ReadOnlySpan<string>)[key, FileMark + key])
             {
-                if (name.StartsWith(key, StringComparison.Ordinal))
-                    return path;
+                foreach ((string name, string path) in index)
+                {
+                    if (name.StartsWith(start, StringComparison.Ordinal))
+                        return path;
+                }
             }
         }
 
@@ -82,32 +104,51 @@ public static class SystemFonts
             yield return alias;
     }
 
-    private static IEnumerable<string> Candidates(string key, bool bold, bool italic)
+    /// <summary>The names a style goes by in the index, the closest first.</summary>
+    private static IEnumerable<string> Candidates(string family, bool bold, bool italic)
     {
         if (bold && italic)
+            yield return family + "bolditalic";
+        if (bold)
+            yield return family + "bold";
+        if (italic)
+            yield return family + "italic";
+
+        yield return family;
+        yield return family + "regular";
+    }
+
+    /// <summary>
+    /// The names files of a style have. Windows cuts them short, as in <c>arialbd.ttf</c>, and only
+    /// files are looked for that way: a family may end in these letters too.
+    /// </summary>
+    private static IEnumerable<string> FileCandidates(string family, bool bold, bool italic)
+    {
+        string file = FileMark + family;
+        if (bold && italic)
         {
-            yield return key + "boldital";
-            yield return key + "bolditalic";
-            yield return key + "bi";
-            yield return key + "z";
+            yield return file + "bolditalic";
+            yield return file + "boldital";
+            yield return file + "bi";
+            yield return file + "z";
         }
 
         if (bold)
         {
-            yield return key + "bold";
-            yield return key + "bd";
-            yield return key + "b";
+            yield return file + "bold";
+            yield return file + "bd";
+            yield return file + "b";
         }
 
         if (italic)
         {
-            yield return key + "italic";
-            yield return key + "ital";
-            yield return key + "i";
+            yield return file + "italic";
+            yield return file + "ital";
+            yield return file + "i";
         }
 
-        yield return key;
-        yield return key + "regular";
+        yield return file;
+        yield return file + "regular";
     }
 
     private static Dictionary<string, string> BuildIndex()
@@ -143,12 +184,13 @@ public static class SystemFonts
                 continue;
             }
 
-            foreach (string file in files)
+            // The first file with a name keeps it, and the system lists files in no particular order.
+            foreach (string file in files.Order(StringComparer.Ordinal))
             {
                 string extension = Path.GetExtension(file);
                 if (extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) ||
                     extension.Equals(".otf", StringComparison.OrdinalIgnoreCase) ||
-                    extension.Equals(".ttc", StringComparison.OrdinalIgnoreCase))
+                    TrueTypeFont.IsCollection(extension))
                 {
                     yield return file;
                 }
@@ -162,61 +204,46 @@ public static class SystemFonts
 
         try
         {
-            TrueTypeFont font = TrueTypeFont.Load(file);
-            string family = Normalize(font.FamilyName);
+            byte[] data = File.ReadAllBytes(file);
+            for (int face = 0; face < Math.Max(1, TrueTypeFont.CountFaces(data)); face++)
+                IndexFace(index, face == 0 ? file : string.Create(CultureInfo.InvariantCulture, $"{file},{face}"), data, face);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Its file name remains useful for callers that deliberately know it.
+        }
+
+        if (fileName.Length > 0)
+            index.TryAdd(FileMark + fileName, file);
+    }
+
+    private static void IndexFace(Dictionary<string, string> index, string path, byte[] data, int face)
+    {
+        try
+        {
+            TrueTypeFont font = TrueTypeFont.Parse(data, face);
             string postScript = Normalize(font.PostScriptName);
             bool bold = font.Weight >= 600 || HasStyleWord(postScript, "bold", "black", "heavy", "semibold");
             bool italic = Math.Abs(font.ItalicAngle) > 0.01 || HasStyleWord(postScript, "italic", "oblique");
 
-            if (family.Length > 0 && family != "untitled")
+            foreach (string family in font.FamilyNames.Select(Normalize))
             {
-                foreach (string key in FaceKeys(family, bold, italic))
-                    index.TryAdd(key, file);
+                if (family.Length == 0 || family == "untitled")
+                    continue;
+
+                index.TryAdd(Candidates(family, bold, italic).First(), path);
+                if (!bold && !italic)
+                    index.TryAdd(family + "regular", path);
             }
 
             if (postScript.Length > 0 && postScript != "untitled")
-                index.TryAdd(postScript, file);
+                index.TryAdd(postScript, path);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
-                                           InvalidDataException or ArgumentException or OverflowException)
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException or
+                                           OverflowException or IndexOutOfRangeException)
         {
-            // A broken or unsupported face must not hide the rest of the machine's fonts. Its file
-            // name remains useful for callers that deliberately know it.
+            // A broken or unsupported face must not hide the rest of the machine's fonts.
         }
-
-        if (fileName.Length > 0)
-            index.TryAdd(fileName, file);
-    }
-
-    private static IEnumerable<string> FaceKeys(string family, bool bold, bool italic)
-    {
-        if (bold && italic)
-        {
-            yield return family + "bolditalic";
-            yield return family + "boldital";
-            yield return family + "bi";
-            yield return family + "z";
-            yield break;
-        }
-
-        if (bold)
-        {
-            yield return family + "bold";
-            yield return family + "bd";
-            yield return family + "b";
-            yield break;
-        }
-
-        if (italic)
-        {
-            yield return family + "italic";
-            yield return family + "ital";
-            yield return family + "i";
-            yield break;
-        }
-
-        yield return family;
-        yield return family + "regular";
     }
 
     private static IEnumerable<string> Directories()
@@ -243,6 +270,10 @@ public static class SystemFonts
         }
     }
 
+    /// <summary>
+    /// The letters and digits of a name, of any script, in lower case. The wide forms of the Latin
+    /// letters in Japanese names, as in ＭＳ Ｐゴシック, count as plain ones.
+    /// </summary>
     private static string Normalize(string name)
     {
         Span<char> buffer = name.Length <= 128 ? stackalloc char[name.Length] : new char[name.Length];
@@ -250,8 +281,9 @@ public static class SystemFonts
 
         foreach (char c in name)
         {
-            if (char.IsAsciiLetterOrDigit(c))
-                buffer[length++] = char.ToLowerInvariant(c);
+            char plain = c is >= '\uFF01' and <= '\uFF5E' ? (char)(c - 0xFEE0) : c;
+            if (char.IsLetterOrDigit(plain) || char.IsSurrogate(plain))
+                buffer[length++] = char.ToLowerInvariant(plain);
         }
 
         return new string(buffer[..length]);

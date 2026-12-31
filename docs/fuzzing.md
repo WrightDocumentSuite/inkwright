@@ -19,6 +19,13 @@ library exceptions that explicitly report those outcomes. Arithmetic, indexing, 
 unexpected state exceptions remain visible to the fuzzer. A per-execution timeout also records
 algorithmic hangs.
 
+The harness must not touch the library before `Fuzzer.OutOfProcess.Run`, and a static initializer that
+builds, say, `PdfResourceLimits` does. SharpFuzz maps the coverage memory of AFL++ only in `Run`, so the
+first instrumented branch before it writes to a null pointer. The process aborts, and all AFL++ says is
+that the fork server crashed with signal 6. An ordinary replay works all the same, because the assemblies
+are not instrumented there. Every weekly run failed that way until the end of 2026; keep such objects
+lazy.
+
 ## One corpus, identical bytes
 
 Binary seeds may be committed raw or as `*.base64`. Both replay and AFL++ first run
@@ -29,6 +36,12 @@ directly at the committed directory, because it would mutate the textual base64 
 Every target has a small accepted seed that reaches useful parser depth as well as malformed
 regression material. Prefer minimal, redistributable inputs. A newly discovered crash belongs in
 the corpus only after it is minimized and the underlying defect has a focused unit test.
+
+How far a short campaign gets depends on the seeds more than on the time. From a handful of tiny
+files the reader never reached a color function; from small documents that use color spaces, functions,
+filters, several kinds of fonts and encryption it does within minutes. Give a new format feature a seed of
+its own. For a longer local run, add small files from the PDF corpora to a copy of the corpus and pass it as
+`-CorpusRoot`; do not commit those, they come under the licenses of their projects.
 
 ## Deterministic replay
 
@@ -72,6 +85,18 @@ therefore fails the job.
 The `Bounded fuzz campaign` workflow runs all three targets independently every Wednesday and can
 also be started manually for 60, 300, or 900 seconds per target. Its findings are retained as CI
 artifacts even when a target fails.
+
+Each target uploads one `fuzz-<target>.tar.gz`. The names AFL++ gives its files contain colons, which the
+upload refuses and Windows cannot store, so the archive is unpacked on Linux or WSL and a crash is copied
+under a plain name before it is replayed elsewhere:
+
+```bash
+tar -xzf fuzz-reader.tar.gz
+cp findings/default/crashes/id:000000,* crash.pdf
+```
+
+A series of crashes usually has few causes. Replay all of them, group them by the top frames of the stack, fix
+each cause and replay the whole set again.
 
 Fuzzing demonstrates exercised behavior, not parser safety by itself. Keep the resource limits,
 corpus tests, targeted damage tests and dependency audit in the normal release gate.

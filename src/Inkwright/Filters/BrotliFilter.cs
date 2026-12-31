@@ -47,7 +47,7 @@ public static class BrotliFilter
                 {
                     read = decompressor.Read(buffer, 0, buffer.Length);
                 }
-                catch (InvalidDataException)
+                catch (Exception exception) when (IsDamage(exception))
                 {
                     // Producers append stray bytes past the end of the compressed data; whatever
                     // decoded cleanly before that is still worth having.
@@ -69,7 +69,7 @@ public static class BrotliFilter
 
             return writer.WrittenSpan.ToArray();
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (IsDamage(exception))
         {
             return writer.WrittenSpan.ToArray();
         }
@@ -78,6 +78,10 @@ public static class BrotliFilter
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    // BrotliStream reports damaged data as an invalid operation, unlike the other decompressors.
+    private static bool IsDamage(Exception exception) =>
+        exception is InvalidDataException or InvalidOperationException;
 
     private static MemoryStream Input(ReadOnlyMemory<byte> data)
     {

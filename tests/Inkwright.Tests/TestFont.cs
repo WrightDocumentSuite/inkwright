@@ -33,7 +33,8 @@ internal sealed class TestFont : IDisposable
         bool symbols = false)
     {
         string name = family.Replace(" ", string.Empty, StringComparison.Ordinal);
-        byte[] font = Build(name, characters + hollow + flat, restricted, ascender, Codes(hollow), Codes(flat), symbols);
+        byte[] names = Names((3, 1, 0x409, 1, name), (3, 1, 0x409, 6, name));
+        byte[] font = Build(names, characters + hollow + flat, restricted, ascender, Codes(hollow), Codes(flat), symbols);
         return InstallFile(family, font);
     }
 
@@ -56,6 +57,48 @@ internal sealed class TestFont : IDisposable
     /// <param name="family">The family looked for.</param>
     internal string? Find(string family) => _files.GetValueOrDefault(family);
 
+    /// <summary>The bytes of a font that is known by several names.</summary>
+    /// <param name="characters">The characters it has.</param>
+    /// <param name="names">
+    /// Its names: the platform, the encoding and the language of each, 1 for a family or 6 for a
+    /// PostScript name, and the text. They are written in the order given.
+    /// </param>
+    internal static byte[] Named(string characters, params (int Platform, int Encoding, int Language, int Kind, string Text)[] names) =>
+        Build(Names(names), characters, restricted: false, 900, [], [], symbols: false);
+
+    /// <summary>Puts several fonts in one file, as <c>.ttc</c> files do.</summary>
+    /// <param name="fonts">The fonts, in order.</param>
+    internal static byte[] Collection(params byte[][] fonts)
+    {
+        var file = new MemoryStream();
+        int start = 12 + (fonts.Length * 4);
+        file.Write("ttcf"u8);
+        file.Write(LongBytes(0x00010000));
+        file.Write(LongBytes((uint)fonts.Length));
+
+        int offset = start;
+        foreach (byte[] font in fonts)
+        {
+            file.Write(LongBytes((uint)offset));
+            offset += font.Length;
+        }
+
+        foreach (byte[] font in fonts)
+        {
+            // The tables of a font in a collection are counted from the start of the file.
+            byte[] moved = [.. font];
+            for (int table = 0; table < BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4)); table++)
+            {
+                Span<byte> place = moved.AsSpan(12 + (table * 16) + 8);
+                BinaryPrimitives.WriteUInt32BigEndian(place, BinaryPrimitives.ReadUInt32BigEndian(place) + (uint)file.Length);
+            }
+
+            file.Write(moved);
+        }
+
+        return file.ToArray();
+    }
+
     /// <summary>Makes a document see these fonts instead of the ones on the machine.</summary>
     /// <param name="document">The document.</param>
     internal FontFallback AttachTo(PdfDocument document) =>
@@ -74,7 +117,7 @@ internal sealed class TestFont : IDisposable
         [.. characters.EnumerateRunes().Select(rune => rune.Value).Distinct().Order()];
 
     private static byte[] Build(
-        string name, string characters, bool restricted, int ascender, int[] hollow, int[] flat, bool symbols)
+        byte[] names, string characters, bool restricted, int ascender, int[] hollow, int[] flat, bool symbols)
     {
         int[] codes = Codes(characters);
         int glyphs = codes.Length + 1;
@@ -91,7 +134,7 @@ internal sealed class TestFont : IDisposable
             ["loca"] = [.. Enumerable.Range(0, glyphs + 1).SelectMany(
                 glyph => LongBytes((uint)(Enumerable.Range(0, glyph).Count(Drawn) * square.Length)))],
             ["maxp"] = Table(32, (0, 1), (4, glyphs), (6, 4), (8, 1), (14, 2)),
-            ["name"] = Names(name),
+            ["name"] = names,
             ["post"] = Table(32, (0, 3)),
         };
 
@@ -136,14 +179,21 @@ internal sealed class TestFont : IDisposable
         return map;
     }
 
-    private static byte[] Names(string name)
+    private static byte[] Names(params (int Platform, int Encoding, int Language, int Kind, string Text)[] names)
     {
-        byte[] value = Encoding.BigEndianUnicode.GetBytes(name);
-        byte[] table = Table(30, (2, 2), (4, 30),
-            (6, 3), (8, 1), (10, 0x409), (12, 1), (14, value.Length), (16, 0),
-            (18, 3), (20, 1), (22, 0x409), (24, 6), (26, value.Length), (28, 0));
+        int start = 6 + (names.Length * 12);
+        var table = new MemoryStream();
+        var texts = new MemoryStream();
+        table.Write(Table(6, (2, names.Length), (4, start)));
 
-        return [.. table, .. value];
+        foreach ((int platform, int encoding, int language, int kind, string text) in names)
+        {
+            byte[] value = (platform == 1 ? Encoding.Latin1 : Encoding.BigEndianUnicode).GetBytes(text);
+            table.Write(Table(12, (0, platform), (2, encoding), (4, language), (6, kind), (8, value.Length), (10, (int)texts.Length)));
+            texts.Write(value);
+        }
+
+        return [.. table.ToArray(), .. texts.ToArray()];
     }
 
     private static byte[] Assemble(SortedDictionary<string, byte[]> tables)

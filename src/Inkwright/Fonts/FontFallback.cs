@@ -23,6 +23,9 @@ internal sealed class FontFallback
         "Malgun Gothic", "Arial Unicode MS",
     ];
 
+    /// <summary>The same for bold text. SimSun, which has no bold face, comes last.</summary>
+    private static readonly string[] AnyScriptBold = [.. AnyScript.Where(family => family != "SimSun"), "SimSun"];
+
     // Emoji come from one font as long as one has them, or a row of them would change its look and
     // its width from sign to sign. The first is the font Office itself takes them from.
     private static readonly string[] Emoji = ["Segoe UI Emoji", "Noto Emoji"];
@@ -207,7 +210,8 @@ internal sealed class FontFallback
             return known;
 
         PdfFont? found = null;
-        foreach (string family in IsEmoji(letter) ? Emoji.Concat(run.LookAlikes).Concat(AnyScript) : run.LookAlikes.Concat(AnyScript))
+        IEnumerable<string> families = run.LookAlikes.Concat(bold ? AnyScriptBold : AnyScript);
+        foreach (string family in IsEmoji(letter) ? Emoji.Concat(families) : families)
         {
             if (Find(family, bold, italic) is { } face && CountMissing(letter, face.Has) == 0)
             {

@@ -366,7 +366,7 @@ public sealed class EmbeddedTrueTypeFont : PdfFont
         }
         else
         {
-            program = _font.Data.ToArray();
+            program = TrueTypeSubsetter.Standalone(_font);
             present = [];
             for (ushort glyph = 0; glyph < _font.GlyphCount; glyph++)
                 present.Add(glyph);

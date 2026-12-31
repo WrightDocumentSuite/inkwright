@@ -122,6 +122,43 @@ public class FunctionTests
         Assert.NotEqual(linear.Evaluate(5.0 / 6, 0.5)[0], cubic.Evaluate(5.0 / 6, 0.5)[0], 3);
     }
 
+    /// <summary>
+    /// The samples a spline looks at grow four times with every input, up to sixteen million for one
+    /// value of a function that is legal by its size. With more than four inputs lines are drawn instead.
+    /// </summary>
+    [Fact]
+    public void DrawsLinesInsteadOfSplinesThroughManyInputs()
+    {
+        byte[] samples = [.. Enumerable.Range(0, 1024).Select(i => (byte)(i * 37))];
+        PdfFunction linear = Many(order: 1), cubic = Many(order: 3);
+
+        Assert.Equal(linear.Evaluate(0.2, 0.4, 0.6, 0.8, 0.9), cubic.Evaluate(0.2, 0.4, 0.6, 0.8, 0.9));
+
+        PdfFunction Many(int order)
+        {
+            var stream = new PdfStream(new PdfDictionary(7), samples);
+            stream.Dictionary.Set(PdfName.Get("FunctionType"), PdfValue.Integer(0));
+            stream.Dictionary.Set(PdfName.Get("Domain"), PdfValue.Array(PdfArray.OfNumbers(0, 1, 0, 1, 0, 1, 0, 1, 0, 1)));
+            stream.Dictionary.Set(PdfName.Get("Range"), PdfValue.Array(PdfArray.OfNumbers(0, 1)));
+            stream.Dictionary.Set(PdfName.Get("Size"), PdfValue.Array(PdfArray.OfNumbers(4, 4, 4, 4, 4)));
+            stream.Dictionary.Set(PdfName.Get("BitsPerSample"), PdfValue.Integer(8));
+            stream.Dictionary.Set(PdfName.Get("Order"), PdfValue.Integer(order));
+            return PdfFunction.Read(PdfValue.Stream(stream))!;
+        }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void AFunctionWithoutAWholeDomainIsNoFunction(int type)
+    {
+        PdfDictionary dictionary = Exponential(0, 1);
+        dictionary.Set(PdfName.Get("FunctionType"), PdfValue.Integer(type));
+        dictionary.Set(PdfName.Get("Domain"), PdfValue.Array(PdfArray.OfNumbers(0)));
+
+        Assert.Null(PdfFunction.Read(PdfValue.Dictionary(dictionary)));
+    }
+
     [Theory]
     [InlineData("{ 2 mul }", 3, 6)]
     [InlineData("{ 1 add 2 div }", 3, 2)]

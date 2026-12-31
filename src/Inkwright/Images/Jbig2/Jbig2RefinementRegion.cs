@@ -76,16 +76,23 @@ internal static class Jbig2RefinementRegion
 
         int typicalContext = TypicalPredictionContext[which];
         bool typical = false;
+        Jbig2Window targetWindow = new(target);
+        Jbig2Window sourceWindow = new(source);
 
         for (int y = 0; y < height; y++)
         {
             if (typicalPrediction)
                 typical ^= decoder.Decode(contexts, typicalContext) == 1;
 
+            int refY = y - dy;
+            int targetContext = targetWindow.Before(bitmap, y);
+            int sourceContext = sourceWindow.Before(reference, refY, -dx);
+
             for (int x = 0; x < width; x++)
             {
                 int refX = x - dx;
-                int refY = y - dy;
+                targetContext = targetWindow.Next(bitmap, targetContext, x, y);
+                sourceContext = sourceWindow.Next(reference, sourceContext, refX, refY);
 
                 // Where the reference is uniform over the whole neighbourhood, the refined pixel is
                 // taken to agree with it and costs nothing to code.
@@ -95,14 +102,7 @@ internal static class Jbig2RefinementRegion
                     continue;
                 }
 
-                int context = 0;
-                foreach ((int ox, int oy) in target)
-                    context = (context << 1) | bitmap[x + ox, y + oy];
-
-                foreach ((int ox, int oy) in source)
-                    context = (context << 1) | reference[refX + ox, refY + oy];
-
-                bitmap[x, y] = decoder.Decode(contexts, context);
+                bitmap[x, y] = decoder.Decode(contexts, (targetContext << source.Length) | sourceContext);
             }
         }
 

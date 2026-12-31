@@ -26,6 +26,9 @@ public class BrotliFilterTests
 
         Assert.NotNull(recovered);
         Assert.Empty(BrotliFilter.Decode([]));
+
+        // Bytes that were never Brotli are not a reason to fail either.
+        Assert.Empty(BrotliFilter.Decode([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]));
     }
 
     [Fact]

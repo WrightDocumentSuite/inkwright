@@ -94,7 +94,8 @@ internal sealed class CffFont
 
         Dictionary<int, double[]> top = ReadDictionary(tops.Item(span, 0));
 
-        if (!top.TryGetValue(CharStringsOperator, out double[]? charStringsOffset))
+        // An operator may come without operands in a damaged font.
+        if (!top.TryGetValue(CharStringsOperator, out double[]? charStringsOffset) || charStringsOffset.Length == 0)
             return null;
 
         int charStrings = (int)charStringsOffset[^1];
@@ -158,7 +159,10 @@ internal sealed class CffFont
                 value = (value << 8) | data[table + (i * offSize) + b];
 
             offsets[i] = origin + value;
-            if (offsets[i] < 0 || offsets[i] > data.Length)
+
+            // Every object starts where the one before it ends, the first right after the table, so
+            // an offset that steps back would give an object a negative length.
+            if (offsets[i] < (i == 0 ? position : offsets[i - 1]) || offsets[i] > data.Length)
                 return false;
         }
 

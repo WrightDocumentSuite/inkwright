@@ -133,6 +133,10 @@ internal sealed class StandardSecurityHandler
         if (keyLength is < 5 or > 32)
             keyLength = version == 1 ? 5 : 16;
 
+        // Up to revision 4 the key is cut from an MD5 hash, which has no more than sixteen bytes.
+        if (revision < 5)
+            keyLength = Math.Min(keyLength, 16);
+
         byte[] ownerEntry = encrypt.Get(PdfNames.O).AsStringBytes.ToArray();
         byte[] userEntry = encrypt.Get(PdfNames.U).AsStringBytes.ToArray();
         int permissionBits = (int)encrypt.GetInteger(PdfNames.P, -1);

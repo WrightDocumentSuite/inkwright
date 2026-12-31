@@ -148,6 +148,14 @@ instead of being mistaken for optional data.
 
 Not decoded: extended templates with twelve adaptive pixels.
 
+Decoding has a budget of pixels. Arithmetic coding has no natural end, so a stream of forty bytes can
+claim thousands of symbols of millions of pixels each and go on for minutes; the size of the image says
+nothing about it, because a small image may share the symbols of a whole scanned book. The budget
+therefore grows with the page and with the data, and an image that exceeds it is refused with
+`NotSupportedException`. No image of the corpora spends more than a quarter of what it has. If a genuine
+scan is ever refused with "far more pixels", the constants are in
+[Jbig2Work.cs](../src/Inkwright/Images/Jbig2/Jbig2Work.cs).
+
 The key check is the `bitmap-*.pdf` family in the corpus: 96 files encode the same 399×400 image in every possible way (each reference corner, transposition, each composition operator, negative offset, refinement, Huffman, retained contexts, halftone, wide segment numbers), and every form now yields byte-identical results. Page-information-only streams also produce the blank page defined by their default pixel, using the PDF Image XObject dimensions for the returned sample matrix. With known corpus credentials, all 142 of 142 JBIG2 images decode versus 48 before the original implementation; the generic locked-document harness reaches 141 of 142 because it does not supply the password for one otherwise valid fixture.
 
 Restrictions PDF imposes on JBIG2 (ISO 32000-2 §7.4.7) are enforced: color palette (segment type 54) and the color extension flag are rejected because the standard forbids them. A JBIG2 file header inside a PDF stream is forbidden but appears and is skipped silently. Details are in [pdf20-audit.md](pdf20-audit.md).

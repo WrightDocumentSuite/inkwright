@@ -87,6 +87,17 @@ not only its filename. This matters for Windows Office fonts whose files are nam
 `ABCDEF+TimesNewRomanPS-BoldMT`, `Times-Roman`, and `Times New Roman CYR` resolve to the same
 installed family while preserving bold and italic face selection.
 
+- **Names in other languages.** A font also answers to the names it has in Chinese, Japanese, Korean and
+  other languages. A document made in Beijing asks for 宋体, one made in London for SimSun, and both get
+  the same file. Wide Latin letters count as plain ones: `ＭＳ ゴシック` is `MS ゴシック`.
+  `TrueTypeFont.FamilyNames` lists all the names of a font.
+- **Collections.** A `.ttc` file holds several fonts, such as MS Gothic, MS UI Gothic and MS PGothic in
+  `msgothic.ttc`. All are found. The path of any but the first ends with its number from zero,
+  `msgothic.ttc,2`; `Embed` and `TrueTypeFont.Load` read such a path, but `File.Exists` and other file
+  functions do not know it. Only the font meant goes into the PDF, even when it is embedded whole.
+- **Names inside a font go before the names of files.** `simsunb.ttf` looks like a bold SimSun and is
+  another font, SimSun-ExtB, which lacks the common characters.
+
 An embedded font is written as a composite (`Type0` with `Identity-H` encoding): text is encoded by
 glyph index, so any script the font covers works, and the `ToUnicode` map keeps the result searchable
 and copyable.

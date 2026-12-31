@@ -35,6 +35,7 @@ internal static class Jbig2Decoder
         List<Jbig2Segment> segments = [.. Jbig2Segments.Read(globals), .. Jbig2Segments.Read(data)];
 
         var page = new Jbig2Bitmap(width, height);
+        var work = new Jbig2Work(width, height, (long)data.Length + globals.Length);
 
         // A text region names the dictionaries holding its symbols by segment number, so what each
         // dictionary exported has to stay available until every region that refers to it is done.
@@ -59,6 +60,7 @@ internal static class Jbig2Decoder
 
                 case Jbig2SegmentType.SymbolDictionary:
                     dictionaries[segment.Number] = Jbig2SymbolDictionary.Decode(
+                        work,
                         segment.Data,
                         Gather(dictionaries, segment),
                         GatherTables(tables, segment),
@@ -67,7 +69,7 @@ internal static class Jbig2Decoder
                     break;
 
                 case Jbig2SegmentType.PatternDictionary:
-                    patterns[segment.Number] = Jbig2PatternDictionary.Decode(segment.Data);
+                    patterns[segment.Number] = Jbig2PatternDictionary.Decode(work, segment.Data);
                     break;
 
                 case Jbig2SegmentType.ImmediateTextRegion:
@@ -84,18 +86,19 @@ internal static class Jbig2Decoder
                 case Jbig2SegmentType.IntermediateRefinementRegion:
                     {
                         RegionInfo info = ReadRegionInfo(segment.Data.Span);
+                        work.Take(info.Width, info.Height);
 
                         Jbig2Bitmap region = segment.Type switch
                         {
                             Jbig2SegmentType.ImmediateTextRegion or
                             Jbig2SegmentType.ImmediateLosslessTextRegion or
                             Jbig2SegmentType.IntermediateTextRegion => DecodeTextRegion(
-                                segment, info, Gather(dictionaries, segment), GatherTables(tables, segment)),
+                                work, segment, info, Gather(dictionaries, segment), GatherTables(tables, segment)),
 
                             Jbig2SegmentType.ImmediateHalftoneRegion or
                             Jbig2SegmentType.ImmediateLosslessHalftoneRegion or
                             Jbig2SegmentType.IntermediateHalftoneRegion => Jbig2HalftoneRegion.Decode(
-                                segment.Data[17..], GatherPatterns(patterns, segment), info.Width, info.Height),
+                                work, segment.Data[17..], GatherPatterns(patterns, segment), info.Width, info.Height),
 
                             Jbig2SegmentType.ImmediateRefinementRegion or
                             Jbig2SegmentType.ImmediateLosslessRefinementRegion or
@@ -295,6 +298,7 @@ internal static class Jbig2Decoder
 
     /// <summary>Reads a text region segment and decodes its bitmap (§7.4.3).</summary>
     private static Jbig2Bitmap DecodeTextRegion(
+        Jbig2Work work,
         Jbig2Segment segment,
         RegionInfo info,
         List<Jbig2Bitmap> symbols,
@@ -379,7 +383,7 @@ internal static class Jbig2Decoder
                 new Jbig2IdDecoder(Jbig2TextRegion.CodeLength(symbols.Count)));
 
         return Jbig2TextRegion.Decode(
-            parameters, reader, MqDecoder.CreateContexts(Jbig2TextRegion.RefinementContextCount));
+            work, parameters, reader, MqDecoder.CreateContexts(Jbig2TextRegion.RefinementContextCount));
     }
 
     /// <summary>

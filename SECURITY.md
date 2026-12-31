@@ -2,16 +2,15 @@
 
 ## Supported versions
 
-Inkwright is currently a pre-1.0 project. Security fixes are made for the latest published minor
-release only.
+Inkwright is currently a pre-1.0 project. Security fixes are made on `main` and released in the
+newest version only; earlier versions get no fixes of their own.
 
 | Version | Supported |
 | --- | --- |
-| Latest 0.1.x patch | Yes |
-| Superseded releases | No |
+| The newest version on NuGet | Yes |
+| Every earlier version | No |
 
-Users should update to the latest patch release before reporting a problem that may already have
-been fixed.
+Please update to the newest release before reporting a problem that may already have been fixed.
 
 ## Reporting a vulnerability
 

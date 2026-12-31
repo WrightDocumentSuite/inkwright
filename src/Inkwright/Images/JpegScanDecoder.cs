@@ -27,6 +27,11 @@ internal static class JpegScanDecoder
         int unitsAcross = (frame.Width + (8 * maxH) - 1) / (8 * maxH);
         int unitsDown = (frame.Height + (8 * maxV) - 1) / (8 * maxV);
 
+        // The header may claim up to 65,535 pixels each way whatever the file holds. The planes are
+        // rounded up to whole units, so what they take together also covers the joined samples.
+        if ((long)unitsAcross * unitsDown * maxH * maxV * 64 * frame.Components.Length > Array.MaxLength)
+            throw new NotSupportedException($"A JPEG of {frame.Width} by {frame.Height} pixels is too large to decode.");
+
         foreach (JpegComponent component in frame.Components)
         {
             component.Width = unitsAcross * component.HorizontalSampling * 8;

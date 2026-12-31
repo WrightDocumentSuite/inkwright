@@ -89,10 +89,12 @@ internal static class Jbig2TextRegion
     }
 
     /// <summary>Decodes a text region (§6.4.5).</summary>
+    /// <param name="work">What the image may still have decoded.</param>
     /// <param name="parameters">The region's settings.</param>
     /// <param name="reader">Where the numbers come from, arithmetic or Huffman.</param>
     /// <param name="refinement">The context storage for refinement decisions.</param>
     internal static Jbig2Bitmap Decode(
+        Jbig2Work work,
         Jbig2TextRegionParameters parameters,
         Jbig2ValueReader reader,
         MqContext[] refinement)
@@ -150,7 +152,9 @@ internal static class Jbig2TextRegion
                 int t = stripT + reader.CurrentT(parameters.LogStrips);
                 int id = reader.SymbolId();
 
-                Jbig2Bitmap symbol = Instance(parameters, reader, refinement, id);
+                Jbig2Bitmap symbol = Instance(work, parameters, reader, refinement, id);
+                work.TakeItem();
+                work.Take(symbol.Width, symbol.Height);
 
                 Place(region, parameters, symbol, ref currentS, t);
                 placed++;
@@ -165,6 +169,7 @@ internal static class Jbig2TextRegion
     /// (§6.4.11).
     /// </summary>
     private static Jbig2Bitmap Instance(
+        Jbig2Work work,
         Jbig2TextRegionParameters parameters,
         Jbig2ValueReader reader,
         MqContext[] refinement,
@@ -187,6 +192,8 @@ internal static class Jbig2TextRegion
 
         if (width <= 0 || height <= 0 || (long)width * height > 16L * 1024 * 1024)
             return symbol;
+
+        work.Take(width, height);
 
         // The Huffman variant states how long the refinement runs and restarts on a byte boundary,
         // because the arithmetic coder that follows cannot share a byte with the bit reader.

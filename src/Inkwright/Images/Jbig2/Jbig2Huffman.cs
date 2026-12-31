@@ -99,9 +99,15 @@ internal enum Jbig2HuffmanLineKind
 /// </summary>
 internal sealed class Jbig2HuffmanTable
 {
-    private readonly Jbig2HuffmanLine[] _lines;
+    // By length and code. Where a damaged table gives one code to two lines, the first one counts.
+    private readonly Dictionary<(int Length, int Code), Jbig2HuffmanLine> _lines;
 
-    private Jbig2HuffmanTable(Jbig2HuffmanLine[] lines) => _lines = lines;
+    private Jbig2HuffmanTable(Jbig2HuffmanLine[] lines)
+    {
+        _lines = new Dictionary<(int Length, int Code), Jbig2HuffmanLine>(lines.Length);
+        foreach (Jbig2HuffmanLine line in lines)
+            _lines.TryAdd((line.PrefixLength, line.Code), line);
+    }
 
     /// <summary>Whether this table can signal the out-of-band value.</summary>
     internal bool HasOutOfBand { get; private init; }
@@ -118,11 +124,8 @@ internal sealed class Jbig2HuffmanTable
         {
             code = (code << 1) | reader.ReadBit();
 
-            foreach (Jbig2HuffmanLine line in _lines)
+            if (_lines.TryGetValue((length, code), out Jbig2HuffmanLine line))
             {
-                if (line.PrefixLength != length || line.Code != code)
-                    continue;
-
                 if (line.Kind == Jbig2HuffmanLineKind.OutOfBand)
                     return Jbig2IntDecoder.OutOfBand;
 

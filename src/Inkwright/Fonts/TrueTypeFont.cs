@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 
 namespace Inkwright.Fonts;
@@ -9,6 +10,9 @@ namespace Inkwright.Fonts;
 /// </summary>
 public sealed class TrueTypeFont
 {
+    private const uint CollectionTag = 0x74746366;      // 'ttcf'
+    private const string NoName = "Untitled";
+
     private readonly byte[] _data;
     private readonly Dictionary<string, (int Offset, int Length)> _tables = new(StringComparer.Ordinal);
     private ushort[]? _advanceWidths;
@@ -17,14 +21,26 @@ public sealed class TrueTypeFont
 
     private TrueTypeFont(byte[] data) => _data = data;
 
-    /// <summary>The whole font file.</summary>
+    /// <summary>The whole font file, with all the fonts in it when it is a collection.</summary>
     public ReadOnlyMemory<byte> Data => _data;
 
     /// <summary>The PostScript name from the <c>name</c> table, or a placeholder when it has none.</summary>
-    public string PostScriptName { get; private set; } = "Untitled";
+    public string PostScriptName { get; private set; } = NoName;
 
-    /// <summary>The family name from the <c>name</c> table.</summary>
-    public string FamilyName { get; private set; } = "Untitled";
+    /// <summary>The family name from the <c>name</c> table, in English when the font has it.</summary>
+    public string FamilyName { get; private set; } = NoName;
+
+    /// <summary>
+    /// The family names in all the languages of the font. SimSun is also 宋体, and a document made
+    /// on a Chinese machine calls it that.
+    /// </summary>
+    public IReadOnlyList<string> FamilyNames { get; private set; } = [];
+
+    /// <summary>The place of the font in its collection, zero for a file that holds one font.</summary>
+    public int Face { get; private init; }
+
+    /// <summary>Whether the file holds several fonts, as <c>.ttc</c> files do.</summary>
+    internal bool IsInCollection => CountFaces(_data) != 0;
 
     /// <summary>Design units per em, the denominator for every metric below.</summary>
     public int UnitsPerEm { get; private set; } = 1000;
@@ -66,23 +82,57 @@ public sealed class TrueTypeFont
     public bool EmbeddingRestricted { get; private set; }
 
     /// <summary>Reads a font from a file.</summary>
-    /// <param name="path">The font file.</param>
-    public static TrueTypeFont Load(string path) => Parse(File.ReadAllBytes(path));
+    /// <param name="path">
+    /// The font file. A collection holds several fonts; <c>msgothic.ttc,2</c> names the third of
+    /// them, and without a number the first is read. <see cref="SystemFonts"/> gives such paths.
+    /// </param>
+    public static TrueTypeFont Load(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
 
-    /// <summary>Reads a font from memory.</summary>
+        int comma = path.LastIndexOf(',');
+        return comma > 0 && IsCollection(path.AsSpan(0, comma)) &&
+            int.TryParse(path.AsSpan(comma + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int face)
+                ? Parse(File.ReadAllBytes(path[..comma]), face)
+                : Parse(File.ReadAllBytes(path));
+    }
+
+    /// <summary>Reads a font from memory, the first one of a collection.</summary>
     /// <param name="data">The font file; the array is kept for subsetting.</param>
-    public static TrueTypeFont Parse(byte[] data)
+    public static TrueTypeFont Parse(byte[] data) => Parse(data, 0);
+
+    /// <summary>Reads one of the fonts of a collection from memory.</summary>
+    /// <param name="data">The font file; the array is kept for subsetting.</param>
+    /// <param name="face">The place of the font in the collection, from zero.</param>
+    public static TrueTypeFont Parse(byte[] data, int face)
     {
         ArgumentNullException.ThrowIfNull(data);
 
         if (data.Length < 12)
             throw new InvalidDataException("The font file is too short to hold a table directory.");
 
-        var font = new TrueTypeFont(data);
+        ArgumentOutOfRangeException.ThrowIfNegative(face);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(face, Math.Max(1, CountFaces(data)));
+
+        var font = new TrueTypeFont(data) { Face = face };
         font.ReadTableDirectory();
         font.ReadMetrics();
         return font;
     }
+
+    /// <summary>How many fonts a collection holds, or zero when the file is not one.</summary>
+    internal static int CountFaces(ReadOnlySpan<byte> data) =>
+        data.Length >= 16 && BinaryPrimitives.ReadUInt32BigEndian(data) == CollectionTag
+            ? (int)Math.Min(BinaryPrimitives.ReadUInt32BigEndian(data[8..]), (data.Length - 12) / 4)
+            : 0;
+
+    /// <summary>Whether a file name is that of a collection.</summary>
+    internal static bool IsCollection(ReadOnlySpan<char> path) =>
+        path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".otc", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The bytes of every table, for a file that holds this font alone.</summary>
+    internal IEnumerable<(string Tag, byte[] Data)> Tables() =>
+        _tables.Keys.Select(tag => (tag, GetTable(tag).ToArray()));
 
     /// <summary>Whether the font carries a table.</summary>
     /// <param name="tag">The four-character table tag.</param>
@@ -143,7 +193,7 @@ public sealed class TrueTypeFont
 
         int start = _loca[glyph];
         int end = _loca[glyph + 1];
-        return end <= start ? (0, 0) : (start, end - start);
+        return start < 0 || end <= start ? (0, 0) : (start, end - start);
     }
 
     /// <summary>
@@ -165,7 +215,7 @@ public sealed class TrueTypeFont
             return components;
 
         ReadOnlySpan<byte> glyf = GetTable("glyf");
-        if (offset + length > glyf.Length)
+        if (length > glyf.Length - offset)
             return components;
 
         ReadOnlySpan<byte> outline = glyf.Slice(offset, length);
@@ -203,13 +253,16 @@ public sealed class TrueTypeFont
         uint version = BinaryPrimitives.ReadUInt32BigEndian(span);
 
         int directoryOffset = 0;
-        if (version == 0x74746366)
+        if (version == CollectionTag)
         {
-            // A TrueType collection: take the first font in it.
-            if (span.Length < 16)
+            if (CountFaces(span) == 0)
                 throw new InvalidDataException("The font collection has no entries.");
 
-            directoryOffset = (int)BinaryPrimitives.ReadUInt32BigEndian(span[12..]);
+            uint offset = BinaryPrimitives.ReadUInt32BigEndian(span[(12 + (Face * 4))..]);
+            if (offset > span.Length - 12)
+                throw new InvalidDataException($"Font {Face} of the collection lies past the end of the file.");
+
+            directoryOffset = (int)offset;
             version = BinaryPrimitives.ReadUInt32BigEndian(span[directoryOffset..]);
         }
 
@@ -299,6 +352,8 @@ public sealed class TrueTypeFont
 
         int count = BinaryPrimitives.ReadUInt16BigEndian(name[2..]);
         int stringOffset = BinaryPrimitives.ReadUInt16BigEndian(name[4..]);
+        List<(string Name, int Platform)> families = [];
+        (int family, int postScript) = (0, 0);
 
         for (int i = 0; i < count; i++)
         {
@@ -307,23 +362,47 @@ public sealed class TrueTypeFont
                 break;
 
             int platform = BinaryPrimitives.ReadUInt16BigEndian(name[record..]);
+            int encoding = BinaryPrimitives.ReadUInt16BigEndian(name[(record + 2)..]);
+            int language = BinaryPrimitives.ReadUInt16BigEndian(name[(record + 4)..]);
             int nameId = BinaryPrimitives.ReadUInt16BigEndian(name[(record + 6)..]);
             int length = BinaryPrimitives.ReadUInt16BigEndian(name[(record + 8)..]);
             int offset = stringOffset + BinaryPrimitives.ReadUInt16BigEndian(name[(record + 10)..]);
 
-            if (nameId is not (1 or 6) || offset + length > name.Length || length == 0)
+            // The old Macintosh names of other scripts are in code pages nothing here reads. A font
+            // that has them has the Windows ones too.
+            if (nameId is not (1 or 6) || offset + length > name.Length || length == 0 || (platform == 1 && encoding != 0))
                 continue;
 
             ReadOnlySpan<byte> value = name.Slice(offset, length);
             string text = platform == 1 ? Encoding.ASCII.GetString(value) : PdfTextEncodingHelper(value);
 
+            // English is what a font is known by wherever it is installed. The records stand in the
+            // order of their languages, so neither the first nor the last of them is sure to be it.
+            int rank = platform switch
+            {
+                3 when language == 0x0409 => 5,
+                3 when (language & 0x03FF) == 0x0009 => 4,
+                1 when language == 0 => 3,
+                3 => 2,
+                _ => 1,
+            };
+
             if (nameId == 6)
-                PostScriptName = text;
-            else
-                FamilyName = text;
+            {
+                if (rank > postScript)
+                    (PostScriptName, postScript) = (text, rank);
+                continue;
+            }
+
+            if (rank > family)
+                (FamilyName, family) = (text, rank);
+            families.Add((text, platform));
         }
 
-        if (PostScriptName == "Untitled" && FamilyName != "Untitled")
+        // The Macintosh names put every weight in one family, so that Black and Book are both called
+        // after the regular font. They count only where Windows has no English name to go by.
+        FamilyNames = [.. families.Where(name => family < 4 || name.Platform == 3).Select(name => name.Name).Distinct()];
+        if (PostScriptName == NoName && FamilyName != NoName)
             PostScriptName = FamilyName.Replace(" ", string.Empty, StringComparison.Ordinal);
     }
 
@@ -438,7 +517,7 @@ public sealed class TrueTypeFont
 
     private static void ReadSubtable(ReadOnlySpan<byte> table, Dictionary<int, ushort> map)
     {
-        if (table.Length < 4)
+        if (table.Length < 10)
             return;
 
         int format = BinaryPrimitives.ReadUInt16BigEndian(table);
@@ -514,6 +593,9 @@ public sealed class TrueTypeFont
                     if (table.Length < 16)
                         break;
 
+                    // Groups do not overlap in a sound font, so together they hold no more codes than
+                    // there are characters. A damaged one could ask for a million in every group.
+                    long left = 0x110000;
                     int groups = (int)BinaryPrimitives.ReadUInt32BigEndian(table[12..]);
                     for (int i = 0; i < groups; i++)
                     {
@@ -525,8 +607,12 @@ public sealed class TrueTypeFont
                         uint end = BinaryPrimitives.ReadUInt32BigEndian(table[(record + 4)..]);
                         uint glyph = BinaryPrimitives.ReadUInt32BigEndian(table[(record + 8)..]);
 
-                        if (end < start || end - start > 0x10FFFF)
+                        if (end < start || end > 0x10FFFF)
                             continue;
+
+                        left -= end - start + 1;
+                        if (left < 0)
+                            break;
 
                         for (uint code = start; code <= end; code++)
                             map.TryAdd((int)code, (ushort)(glyph + (code - start)));

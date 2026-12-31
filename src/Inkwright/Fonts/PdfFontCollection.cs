@@ -51,7 +51,7 @@ public sealed class PdfFontCollection
     }
 
     /// <summary>Embeds a TrueType or OpenType font from a file.</summary>
-    /// <param name="path">The font file.</param>
+    /// <param name="path">The font file; <c>msgothic.ttc,2</c> is the third font of a collection.</param>
     /// <param name="subset">Whether to ship only the glyphs the document uses.</param>
     public PdfFont Embed(string path, bool subset = true)
     {
@@ -93,7 +93,7 @@ public sealed class PdfFontCollection
     {
         ArgumentNullException.ThrowIfNull(font);
 
-        string key = "ttf:" + font.PostScriptName + ":" + font.Data.Length + (subset ? ":subset" : string.Empty);
+        string key = "ttf:" + font.PostScriptName + ":" + font.Data.Length + ":" + font.Face + (subset ? ":subset" : string.Empty);
         if (_byKey.TryGetValue(key, out PdfFont? existing))
             return existing;
 

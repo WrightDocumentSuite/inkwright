@@ -63,6 +63,20 @@ public sealed class FontFallbackTests
         Assert.Equal(expected, fonts.Asked[0]);
     }
 
+    [Theory]
+    [InlineData("Helvetica", "SimSun")]
+    [InlineData("Helvetica-Bold", "MicrosoftYaHei")]
+    public void BoldTextLooksForABoldFaceBeforeSimSunWhichHasNone(string builtIn, string expected)
+    {
+        using var document = PdfDocument.Create();
+        using TestFont fonts = new TestFont().Install("SimSun", "你").Install("Microsoft YaHei", "你");
+        FontFallback fallback = fonts.AttachTo(document);
+
+        List<PdfTextPiece> pieces = fallback.Split(fallback.Select(Standard14Font.Find(builtIn)!, "A 你"), "你");
+
+        Assert.Equal([expected], pieces.Select(piece => piece.Font.BaseFont));
+    }
+
     [Fact]
     public void TheFontWithMoreOfTheLettersWins()
     {

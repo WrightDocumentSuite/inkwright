@@ -10,7 +10,12 @@ namespace Inkwright.Fuzz;
 
 internal static class Program
 {
-    private static readonly PdfResourceLimits ReaderLimits = new(
+    private static PdfResourceLimits? s_readerLimits;
+
+    // Built by the first input, not by a static initializer: that would run before Fuzzer.Run has
+    // mapped AFL's coverage memory, and the first instrumented branch of the library would write to
+    // a null pointer. The process then aborts before AFL++ has sent anything ("signal 6").
+    private static PdfResourceLimits ReaderLimits => s_readerLimits ??= new(
         maxInputBytes: 16 * 1024 * 1024,
         maxDecodedBytesPerStream: 8 * 1024 * 1024,
         maxTotalDecodedBytes: 16 * 1024 * 1024,

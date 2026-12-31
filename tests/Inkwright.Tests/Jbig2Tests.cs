@@ -387,6 +387,117 @@ public class Jbig2Tests
         Assert.Contains("too large", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Images the fuzzer found, the size and the segments of each. Fewer than a hundred bytes claim
+    /// thousands of symbols of millions of pixels, and the arithmetic coder never runs out: they
+    /// took from fifteen seconds to more than a minute.
+    /// </summary>
+    /// <param name="width">The width of the image.</param>
+    /// <param name="height">Its height.</param>
+    /// <param name="stream">Its segments.</param>
+    [Theory]
+    [InlineData(3, 1, "001e000100210013000000300001000000301001000003000000001f000000030011ecff00040000")]
+    [InlineData(3, 1, "300001000000301001000000301001000000210013000000030000030011ecff0004000000040000")]
+    [InlineData(3, 1, "32000100000000000000ff00000100020000f51000000000000000ff000d000000000006fb800000")]
+    [InlineData(165, 165, "a4a4a4a4a4a4a400020000a4a4a4a4a4a4a4a4a5a4a4a4a4a4a4a4a4a400020000020200030000000000040100000013000003000000003000010000fb130000b5b5b5b5b505000000000200007f00003000011321")]
+    [InlineData(3, 3, "03000002000300ed0000000030000001000000130000000200000003f9120000000200000003000000000001310300000002000002300001000000130000f912000000020000000300000000000031030000000200010000000030")]
+    public void RefusesASmallImageThatAsksForEndlessWork(int width, int height, string stream)
+    {
+        NotSupportedException error = Assert.Throws<NotSupportedException>(
+            () => Decode(Convert.FromHexString(stream), width, height));
+
+        Assert.Contains("far more pixels", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RefusesADictionaryThatNeverGetsToItsSymbols()
+    {
+        // Both tables come from the file. The one for heights answers "no change" and the one for
+        // widths "end of the group" to the zero bits that follow the data, so without a limit the
+        // groups would go on for ever and none would hold a symbol.
+        byte[] data = [0x00, 0x3D, 0, 0, 0, 1, 0, 0, 0, 1];
+        Jbig2HuffmanTable zero = Jbig2HuffmanTable.FromLengths([1]);
+        Jbig2HuffmanTable end = Jbig2HuffmanTable.FromAssigned(
+            [new Jbig2HuffmanLine(1, 0, 0, Jbig2HuffmanLineKind.OutOfBand)]);
+
+        Assert.Throws<NotSupportedException>(
+            () => Jbig2SymbolDictionary.Decode(new Jbig2Work(16, 16, data.Length), data, [], [zero, end]));
+    }
+
+    [Fact]
+    public void RefusesExportFlagsThatNeverEnd()
+    {
+        // No symbols of its own and one imported. The flags that say which to export are runs, and
+        // the zero bits after the data read as runs of no length.
+        byte[] data = [0x00, 0x01, 0, 0, 0, 1, 0, 0, 0, 0];
+
+        Assert.Throws<NotSupportedException>(
+            () => Jbig2SymbolDictionary.Decode(
+                new Jbig2Work(16, 16, data.Length), data, [new Jbig2Bitmap(1, 1)], []));
+    }
+
+    [Fact]
+    public void ReportsFaxDataItCannotDecodeAsAnyOtherUnsupportedImage()
+    {
+        // The fax decoder reports what it cannot read in a way of its own, which callers of this
+        // one do not expect.
+        Assert.Throws<NotSupportedException>(() => Jbig2GenericRegion.DecodeMmr([0x00], width: 70_000, height: 1));
+    }
+
+    [Fact]
+    public void AnImageCannotSpendMoreThanItHas()
+    {
+        // Four passes over the page, a million pixels, and a thousand for each byte.
+        const int Allowed = (100 * 100 * 4) + (1024 * 1024) + (10 * 1024);
+
+        var work = new Jbig2Work(100, 100, bytes: 10);
+        work.Take(Allowed - 1, 1);
+        work.Take(1, 1);
+        work.Take(0, uint.MaxValue);
+        Assert.Throws<NotSupportedException>(() => work.Take(1, 1));
+
+        // The product of these two does not fit into sixty-four bits.
+        Assert.Throws<NotSupportedException>(
+            () => new Jbig2Work(100, 100, bytes: 10).Take(uint.MaxValue, uint.MaxValue));
+    }
+
+    [Fact]
+    public void TheMovingWindowSeesWhatReadingEveryPixelWould()
+    {
+        // The window shifts what it has read by one pixel at each step. That holds only for pixels
+        // that were already decoded when they were read, so the templates here also reach the pixel
+        // being decoded and the ones after it, as the adaptive pixels of a file may.
+        var random = new Random(88);
+        for (int round = 0; round < 400; round++)
+        {
+            var offsets = new (int X, int Y)[random.Next(1, 17)];
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                offsets[i] = i > 0 && random.Next(4) != 0
+                    ? (offsets[i - 1].X + 1, offsets[i - 1].Y)
+                    : (random.Next(-6, 4), random.Next(-2, 1));
+            }
+
+            var window = new Jbig2Window(offsets);
+            var bitmap = new Jbig2Bitmap(random.Next(1, 24), random.Next(1, 6));
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                int context = window.Before(bitmap, y);
+                for (int x = 0; x < bitmap.Width; x++)
+                {
+                    context = window.Next(bitmap, context, x, y);
+
+                    int expected = 0;
+                    foreach ((int dx, int dy) in offsets)
+                        expected = (expected << 1) | bitmap[x + dx, y + dy];
+
+                    Assert.Equal(expected, context);
+                    bitmap[x, y] = random.Next(2);
+                }
+            }
+        }
+    }
+
     private static byte[] Decode(byte[] stream, int width, int height) =>
         Inkwright.Images.Jbig2.Jbig2Decoder.Decode(stream, ReadOnlyMemory<byte>.Empty, width, height);
 
@@ -437,6 +548,6 @@ public class Jbig2Tests
         for (int i = 0; i < adaptivePixels.Length; i++)
             data[i + 2] = (byte)adaptivePixels[i];
 
-        return Jbig2SymbolDictionary.Decode(data, [], [], reusedContext);
+        return Jbig2SymbolDictionary.Decode(new Jbig2Work(16, 16, data.Length), data, [], [], reusedContext);
     }
 }

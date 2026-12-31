@@ -160,6 +160,7 @@ internal static class Jbig2SymbolDictionary
     private const int GenericContextCount = 1 << 16;
 
     /// <summary>Decodes a symbol dictionary segment.</summary>
+    /// <param name="work">What the image may still have decoded.</param>
     /// <param name="data">The segment's data part.</param>
     /// <param name="imported">Symbols this dictionary imports from the dictionaries it refers to.</param>
     /// <param name="custom">The tables this segment's referred-to table segments supply, in order.</param>
@@ -169,6 +170,7 @@ internal static class Jbig2SymbolDictionary
     /// <returns>The exported symbols and, when requested, the retained bitmap coding context.</returns>
     /// <exception cref="NotSupportedException">The dictionary uses a variant this decoder refuses.</exception>
     internal static Jbig2SymbolDictionaryResult Decode(
+        Jbig2Work work,
         ReadOnlyMemory<byte> data,
         IReadOnlyList<Jbig2Bitmap> imported,
         IReadOnlyList<Jbig2HuffmanTable> custom,
@@ -314,6 +316,7 @@ internal static class Jbig2SymbolDictionary
         }
 
         var builder = new Jbig2SymbolReader(
+            work,
             reader,
             bits,
             imported,
@@ -340,9 +343,14 @@ internal sealed class Jbig2SymbolReader
 {
     private const long MaxSymbolPixels = 16L * 1024 * 1024;
 
+    private readonly Jbig2Work _work;
     private readonly Jbig2ValueReader _reader;
     private readonly Jbig2BitReader? _bits;
     private readonly IReadOnlyList<Jbig2Bitmap> _imported;
+
+    // What a symbol of this dictionary may be refined from: the imported ones followed by everything
+    // the dictionary has defined so far (§6.5.8.2.4).
+    private readonly List<Jbig2Bitmap> _available;
     private readonly int _defined;
     private readonly int _template;
     private readonly (int X, int Y)[] _at;
@@ -353,6 +361,7 @@ internal sealed class Jbig2SymbolReader
     private readonly MqContext[] _refinement;
 
     internal Jbig2SymbolReader(
+        Jbig2Work work,
         Jbig2ValueReader reader,
         Jbig2BitReader? bits,
         IReadOnlyList<Jbig2Bitmap> imported,
@@ -365,9 +374,11 @@ internal sealed class Jbig2SymbolReader
         MqContext[] genericContexts,
         MqContext[] refinementContexts)
     {
+        _work = work;
         _reader = reader;
         _bits = bits;
         _imported = imported;
+        _available = [.. imported];
         _defined = defined;
         _template = template;
         _at = at.ToArray();
@@ -391,6 +402,9 @@ internal sealed class Jbig2SymbolReader
 
         while (created.Count < _defined)
         {
+            // A group may be empty, and nothing else would stop an endless row of empty ones.
+            _work.TakeItem();
+
             int deltaHeight = _reader.DeltaHeight();
             if (Jbig2IntDecoder.IsOutOfBand(deltaHeight))
                 break;
@@ -414,15 +428,19 @@ internal sealed class Jbig2SymbolReader
 
                 width += deltaWidth;
 
-                if (width <= 0 || (long)width * height > MaxSymbolPixels || created.Count >= _defined)
+                // A symbol without height has no pixels, but its width still counts.
+                int rows = Math.Max(height, 1);
+                if (width <= 0 || (long)width * rows > MaxSymbolPixels || created.Count >= _defined)
                     throw new NotSupportedException($"A JBIG2 symbol claims to be {width} by {height}.");
 
+                _work.TakeItem();
+                _work.Take(width, rows);
                 totalWidth += width;
                 widths.Add(width);
 
-                created.Add(collective
-                    ? new Jbig2Bitmap(width, height)
-                    : DecodeSymbol(width, height, created));
+                Jbig2Bitmap symbol = collective ? new Jbig2Bitmap(width, height) : DecodeSymbol(width, height);
+                created.Add(symbol);
+                _available.Add(symbol);
             }
 
             if (collective)
@@ -469,7 +487,7 @@ internal sealed class Jbig2SymbolReader
         else
         {
             ReadOnlyMemory<byte> coded = _bits.Remaining;
-            int take = Math.Min(size, coded.Length);
+            int take = Math.Clamp(size, 0, coded.Length);
 
             collective = Jbig2GenericRegion.DecodeMmr(coded[..take].Span, totalWidth, height);
             _bits.SeekByte(_bits.BytePosition + take);
@@ -483,7 +501,7 @@ internal sealed class Jbig2SymbolReader
         }
     }
 
-    private Jbig2Bitmap DecodeSymbol(int width, int height, List<Jbig2Bitmap> created)
+    private Jbig2Bitmap DecodeSymbol(int width, int height)
     {
         if (!_refineAggregate)
         {
@@ -496,14 +514,8 @@ internal sealed class Jbig2SymbolReader
 
         int instances = _reader.AggregateCount();
 
-        // The symbols available to refine against are the imported ones followed by everything
-        // this dictionary has defined so far (§6.5.8.2.4).
-        var available = new List<Jbig2Bitmap>(_imported.Count + created.Count);
-        available.AddRange(_imported);
-        available.AddRange(created);
-
         if (instances == 1)
-            return RefineOne(width, height, available);
+            return RefineOne(width, height);
 
         if (instances < 1)
             throw new NotSupportedException($"A JBIG2 aggregate symbol claims {instances} instances.");
@@ -511,6 +523,7 @@ internal sealed class Jbig2SymbolReader
         // More than one instance means the symbol is assembled by a text region of its own, which
         // reads from the same source this dictionary is reading from.
         return Jbig2TextRegion.Decode(
+            _work,
             new Jbig2TextRegionParameters
             {
                 Width = width,
@@ -518,7 +531,7 @@ internal sealed class Jbig2SymbolReader
                 Instances = instances,
                 Strips = 1,
                 LogStrips = 0,
-                Symbols = available,
+                Symbols = _available,
                 DefaultPixel = 0,
                 Combination = Jbig2CombinationOperator.Or,
                 Transposed = false,
@@ -536,14 +549,14 @@ internal sealed class Jbig2SymbolReader
     /// Decodes a symbol that refines exactly one earlier symbol (§6.5.8.2.2). The values a text
     /// region would decode are known here, so only the offsets and the refinement itself are read.
     /// </summary>
-    private Jbig2Bitmap RefineOne(int width, int height, List<Jbig2Bitmap> available)
+    private Jbig2Bitmap RefineOne(int width, int height)
     {
         int id = _reader.SymbolId();
         int dx = _reader.RefinementX();
         int dy = _reader.RefinementY();
 
-        Jbig2Bitmap reference = id >= 0 && id < available.Count
-            ? available[id]
+        Jbig2Bitmap reference = id >= 0 && id < _available.Count
+            ? _available[id]
             : new Jbig2Bitmap(width, height);
 
         // Even in the Huffman variant the refinement itself is arithmetically coded, so the bit
@@ -593,6 +606,7 @@ internal sealed class Jbig2SymbolReader
 
         while (index < total)
         {
+            _work.TakeItem();
             int run = _reader.ExportRun();
 
             if (Jbig2IntDecoder.IsOutOfBand(run) || run < 0 || index + run > total)

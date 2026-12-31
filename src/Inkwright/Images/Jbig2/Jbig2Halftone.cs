@@ -14,10 +14,11 @@ internal static class Jbig2PatternDictionary
     private const int MaxPatterns = 4096;
 
     /// <summary>Decodes a pattern dictionary segment (§7.4.4).</summary>
+    /// <param name="work">What the image may still have decoded.</param>
     /// <param name="data">The segment's data part.</param>
     /// <returns>The patterns, indexed by grey level.</returns>
     /// <exception cref="NotSupportedException">The dictionary is malformed or too large.</exception>
-    internal static Jbig2Bitmap[] Decode(ReadOnlyMemory<byte> data)
+    internal static Jbig2Bitmap[] Decode(Jbig2Work work, ReadOnlyMemory<byte> data)
     {
         ReadOnlySpan<byte> span = data.Span;
 
@@ -37,6 +38,7 @@ internal static class Jbig2PatternDictionary
 
         int count = greyMax + 1;
         int collectiveWidth = count * patternWidth;
+        work.Take(collectiveWidth, patternHeight);
 
         ReadOnlyMemory<byte> body = data[7..];
 
@@ -75,13 +77,14 @@ internal static class Jbig2HalftoneRegion
     private const long MaxGridCells = 32L * 1024 * 1024;
 
     /// <summary>Decodes a halftone region segment (§7.4.5).</summary>
+    /// <param name="work">What the image may still have decoded.</param>
     /// <param name="data">The segment's data part, positioned past the region information field.</param>
     /// <param name="patterns">The patterns the region stamps, indexed by grey level.</param>
     /// <param name="width">The region width.</param>
     /// <param name="height">The region height.</param>
     /// <exception cref="NotSupportedException">The region is malformed or names no patterns.</exception>
     internal static Jbig2Bitmap Decode(
-        ReadOnlyMemory<byte> data, IReadOnlyList<Jbig2Bitmap> patterns, int width, int height)
+        Jbig2Work work, ReadOnlyMemory<byte> data, IReadOnlyList<Jbig2Bitmap> patterns, int width, int height)
     {
         ReadOnlySpan<byte> span = data.Span;
 
@@ -116,16 +119,17 @@ internal static class Jbig2HalftoneRegion
         int patternWidth = patterns[0].Width;
         int patternHeight = patterns[0].Height;
 
-        Jbig2Bitmap? skip = enableSkip
-            ? BuildSkip(gridWidth, gridHeight, gridX, gridY, stepX, stepY, patternWidth, patternHeight, width, height)
-            : null;
-
         // One bit plane per bit of grey level, and the number of levels is what the dictionary holds.
         int planes = 0;
         while ((1 << planes) < patterns.Count)
             planes++;
 
         planes = Math.Max(planes, 1);
+        work.Take((long)gridWidth * gridHeight, planes);
+
+        Jbig2Bitmap? skip = enableSkip
+            ? BuildSkip(gridWidth, gridHeight, gridX, gridY, stepX, stepY, patternWidth, patternHeight, width, height)
+            : null;
 
         int[,] grey = DecodeGrey(data[21..], mmr, template, gridWidth, gridHeight, planes, skip);
 
@@ -141,6 +145,7 @@ internal static class Jbig2HalftoneRegion
                 int y = (gridY + (row * stepX) - (column * stepY)) >> 8;
 
                 int level = Math.Clamp(grey[column, row], 0, patterns.Count - 1);
+                work.Take(patternWidth, patternHeight);
                 region.Combine(patterns[level], x, y, combination);
             }
         }

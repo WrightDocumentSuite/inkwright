@@ -163,7 +163,7 @@ public static class FlateFilter
                 {
                     read = decompressor.Read(buffer, 0, buffer.Length);
                 }
-                catch (InvalidDataException)
+                catch (Exception exception) when (IsDamage(exception))
                 {
                     // Truncated or damaged tail: keep whatever decoded cleanly.
                     result = writer.WrittenSpan.ToArray();
@@ -196,7 +196,7 @@ public static class FlateFilter
             }
             return true;
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (IsDamage(exception))
         {
             result = writer.WrittenSpan.ToArray();
             invalidData = strict;
@@ -207,6 +207,12 @@ public static class FlateFilter
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
+
+    // Most damage is reported as invalid data, but a header that asks for a preset dictionary, which
+    // PDF does not have, comes as an error of the compression library: ZLibException, an IOException
+    // that the framework does not declare. The bytes are in memory, so nothing else can raise one.
+    private static bool IsDamage(Exception exception) =>
+        exception is InvalidDataException or IOException;
 
     private static bool HasValidAdler32(ReadOnlySpan<byte> encoded, ReadOnlySpan<byte> decoded)
     {

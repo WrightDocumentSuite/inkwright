@@ -57,7 +57,7 @@ internal sealed class CffCharset
             return Predefined(glyphs);
 
         ReadOnlySpan<byte> data = font.Data.Span;
-        if (offset >= data.Length)
+        if (offset < 0 || offset >= data.Length)
             return null;
 
         var identifiers = new int[glyphs];

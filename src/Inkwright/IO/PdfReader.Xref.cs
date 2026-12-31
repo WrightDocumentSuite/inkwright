@@ -3815,7 +3815,8 @@ public sealed partial class PdfReader : IPdfStreamPayloadReader
             return _security.DecryptStream(_currentObject, protectedPayload.Span, dictionary);
         }
 
-        if (declared >= 0 && dataStart + declared <= span.Length &&
+        // Compared by subtraction: a length near the end of the range would overflow a sum.
+        if (declared >= 0 && declared <= span.Length - dataStart &&
             IsEndstreamAt(span, dataStart + (int)declared))
         {
             length = (int)declared;
@@ -3834,7 +3835,7 @@ public sealed partial class PdfReader : IPdfStreamPayloadReader
                         _currentObject, dataStart);
                 }
             }
-            else if (declared >= 0 && dataStart + declared <= span.Length)
+            else if (declared >= 0 && declared <= span.Length - dataStart)
             {
                 length = (int)declared;
             }

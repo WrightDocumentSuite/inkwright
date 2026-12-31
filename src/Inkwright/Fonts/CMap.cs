@@ -155,7 +155,7 @@ public sealed class CMap
     /// <returns>The map, or <see langword="null"/> when the name is not one the library knows.</returns>
     public static CMap? Predefined(string? name)
     {
-        if (name is null)
+        if (string.IsNullOrEmpty(name))
             return null;
 
         if (name == "Identity-H")

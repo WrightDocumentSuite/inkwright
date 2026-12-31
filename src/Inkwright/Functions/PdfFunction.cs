@@ -139,7 +139,7 @@ public abstract class PdfFunction
         PdfStream? stream = value.AsStream;
         PdfDictionary? dictionary = stream?.Dictionary ?? value.AsDictionary;
 
-        if (dictionary is null || Numbers(dictionary, PdfNames.Domain) is not { } domain)
+        if (dictionary is null || Numbers(dictionary, PdfNames.Domain) is not { Length: >= 2 } domain)
             return null;
 
         double[]? range = Numbers(dictionary, PdfNames.Range);

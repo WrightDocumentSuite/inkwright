@@ -10,10 +10,15 @@ namespace Inkwright.Functions;
 /// <remarks>
 /// The <c>Order</c> entry may ask for cubic spline interpolation. It is evaluated as the tensor
 /// product of Catmull-Rom splines through the four nearest samples on every input axis. When any
-/// axis contains fewer than four samples, ISO 32000-2 requires <c>Order 3</c> to be ignored.
+/// axis contains fewer than four samples, ISO 32000-2 requires <c>Order 3</c> to be ignored. It is
+/// ignored for more than four inputs too: the work grows four times with each, and a function of a few
+/// bytes could keep one pixel busy for a second.
 /// </remarks>
 public sealed class SampledFunction : PdfFunction
 {
+    /// <summary>The most inputs that are interpolated with splines, which takes 256 samples a value.</summary>
+    private const int MaxCubicInputs = 4;
+
     private readonly int[] _size;
     private readonly double[] _encode;
     private readonly double[] _decode;
@@ -39,7 +44,7 @@ public sealed class SampledFunction : PdfFunction
     /// <inheritdoc />
     public override void Evaluate(ReadOnlySpan<double> inputs, Span<double> outputs)
     {
-        if (_order == 3 && _size.Length == InputCount && _size.All(size => size >= 4))
+        if (_order == 3 && _size.Length <= MaxCubicInputs && _size.Length == InputCount && _size.All(size => size >= 4))
         {
             EvaluateCubic(inputs, outputs);
             return;

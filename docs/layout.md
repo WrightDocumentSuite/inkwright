@@ -117,9 +117,10 @@ Text the built-in fonts cover still embeds nothing.
 For single characters these families are searched in this order: Arial, DejaVu Sans, Liberation Sans,
 Noto Sans, Segoe UI, Segoe UI Symbol, Segoe UI Emoji, Noto Emoji, Noto Sans Symbols, Noto Sans
 Symbols 2, Symbola, Leelawadee UI, Noto Sans Thai, Nirmala UI, Noto Sans Devanagari, SimSun, Microsoft
-YaHei, Noto Sans CJK SC and JP, Yu Gothic, Malgun Gothic, Arial Unicode MS. Emoji come from Segoe UI
-Emoji or Noto Emoji whenever one of them is installed, in one color. An emoji made of several, like a
-family or a hand with a skin tone, prints as its parts side by side.
+YaHei, Noto Sans CJK SC and JP, Yu Gothic, Malgun Gothic, Arial Unicode MS. For bold text SimSun comes
+last, because it has no bold face. Emoji come from Segoe UI Emoji or Noto Emoji whenever one of them is
+installed, in one color. An emoji made of several, like a family or a hand with a skin tone, prints as
+its parts side by side.
 
 - **On a machine without fonts**, such as a minimal container, all these characters print as `?`,
   and no exception is raised. Install fonts there: on Debian and Ubuntu `fonts-liberation`, drawn

@@ -104,6 +104,7 @@ internal static class Jbig2GenericRegion
 
         int typicalContext = TypicalPredictionContext[Math.Clamp(template, 0, 3)];
         bool typical = false;
+        Jbig2Window window = new(offsets);
 
         for (int y = 0; y < height; y++)
         {
@@ -120,19 +121,14 @@ internal static class Jbig2GenericRegion
                 }
             }
 
+            int context = window.Before(bitmap, y);
             for (int x = 0; x < width; x++)
             {
-                if (skip is not null && skip[x, y] != 0)
-                {
-                    bitmap[x, y] = 0;
-                    continue;
-                }
+                context = window.Next(bitmap, context, x, y);
 
-                int context = 0;
-                foreach ((int dx, int dy) in offsets)
-                    context = (context << 1) | bitmap[x + dx, y + dy];
-
-                bitmap[x, y] = decoder.Decode(contexts, context);
+                // A skipped pixel stays zero, and the window still has to pass over it.
+                if (skip is null || skip[x, y] == 0)
+                    bitmap[x, y] = decoder.Decode(contexts, context);
             }
         }
 
@@ -154,6 +150,7 @@ internal static class Jbig2GenericRegion
     /// <param name="width">The region width.</param>
     /// <param name="height">The region height.</param>
     /// <param name="consumed">Receives the bytes read, counting the end-of-block pattern.</param>
+    /// <exception cref="NotSupportedException">The fax data cannot be decoded.</exception>
     internal static Jbig2Bitmap DecodeMmr(ReadOnlySpan<byte> data, int width, int height, out int consumed)
     {
         var options = new CcittOptions(
@@ -165,7 +162,17 @@ internal static class Jbig2GenericRegion
             BlackIs1: true,
             DamagedRowsBeforeError: 0);
 
-        byte[] rows = CcittDecoder.Decode(data, options, out consumed);
+        byte[] rows;
+        try
+        {
+            rows = CcittDecoder.Decode(data, options, out consumed);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new NotSupportedException(
+                $"A fax-coded part of a JBIG2 image could not be decoded: {exception.Message}", exception);
+        }
+
         var bitmap = new Jbig2Bitmap(width, height);
 
         int stride = (width + 7) / 8;

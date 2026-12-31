@@ -3,6 +3,44 @@
 Notable user-visible changes are recorded here. The project follows semantic versioning while its
 public API is pre-1.0; breaking changes are called out explicitly.
 
+## 0.3.3 — 2026-12-31
+
+### Added
+
+- Fonts are found by their names in Chinese, Japanese, Korean and other languages, such as 宋体,
+  ＭＳ ゴシック or 맑은 고딕. Until now such a name found nothing, or another font: `MS 明朝` was taken for
+  any font whose name starts with MS.
+- Every font of a `.ttc` file is found, not only the first: MS PGothic, NSimSun, PMingLiU, Dotum, Cambria
+  Math. `SystemFonts.Find` answers `msgothic.ttc,2` for them, and `Embed` and `TrueTypeFont.Load` read
+  that. See [Embedding and Subsetting](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/text.md#embedding-and-subsetting).
+- `TrueTypeFont.FamilyNames`, `TrueTypeFont.Face` and `TrueTypeFont.Parse(data, face)`.
+
+### Changed
+
+- `TrueTypeFont.FamilyName` and `PostScriptName` are the English names whenever the font has them. They
+  were the last ones in the file, so SimSun called itself 宋体.
+- A JBIG2 image that asks for far more pixels to be decoded than its size and its data can need is refused
+  with `NotSupportedException`. Fewer than a hundred bytes could keep the decoder busy for over a minute.
+  See [JBIG2](https://github.com/WrightDocumentSuite/inkwright/blob/main/docs/images.md#jbig2).
+- A sampled function with more than four inputs is interpolated with lines even if it asks for splines. One
+  color could take a second.
+
+### Fixed
+
+- Damaged files no longer end in exceptions the library does not document, such as
+  `IndexOutOfRangeException`, `OverflowException` or `ArgumentOutOfRangeException`. Found by fuzzing:
+  damaged CFF fonts, functions with half a domain, JBIG2 symbols of negative size, stream lengths near
+  the largest integer, Flate data that asks for a preset dictionary, damaged Brotli data, an empty name of a
+  character map, and encryption dictionaries that ask for a longer key than their revision has.
+- Bold SimSun and MingLiU were drawn with SimSun-ExtB and MingLiU-ExtB, which lack the common characters.
+- A font from a `.ttc` file embedded whole, with `subset: false`, brought the entire collection, which a
+  viewer cannot use.
+- An OpenType font with CFF outlines was embedded with the signature of a TrueType one when subset.
+- A damaged font whose character map claims every character over and over could take seconds to read, and one with
+  a cut map or glyph table stopped with `ArgumentOutOfRangeException`.
+- A JPEG whose header claims more pixels than an array holds is refused with `NotSupportedException`; it
+  failed with `OverflowException` or ran out of memory.
+
 ## 0.3.2 — 2026-12-31
 
 ### Added

@@ -75,11 +75,19 @@ jobs:
             -DurationSeconds $duration `
             -SharpFuzzCommand (Join-Path $PWD 'artifacts/fuzz-tools/sharpfuzz')
 
+      # AFL++ puts colons into its file names, and upload-artifact refuses such names.
+      - name: Pack queues, crashes and hangs
+        if: always()
+        run: |
+          if [ -d "artifacts/fuzz/${{ matrix.target }}/findings" ]; then
+            tar -czf "artifacts/fuzz-${{ matrix.target }}.tar.gz" -C "artifacts/fuzz/${{ matrix.target }}" findings
+          fi
+
       - name: Upload queues, crashes and hangs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/fuzz/${{ matrix.target }}/findings
+          path: artifacts/fuzz-${{ matrix.target }}.tar.gz
           if-no-files-found: warn
           retention-days: 14

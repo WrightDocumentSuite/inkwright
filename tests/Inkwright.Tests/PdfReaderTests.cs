@@ -60,6 +60,20 @@ public class PdfReaderTests
         Assert.Contains(pdf.Diagnostics, w => w.Code == Diagnostics.PdfWarningCode.StreamLengthMismatch);
     }
 
+    [Fact]
+    public void ToleratesAStreamLengthTooLargeToAddTo()
+    {
+        // Found by fuzzing: with no endstream to look for, the reader fell back on the declared
+        // length, and the check that it fits into the file overflowed.
+        string source = MinimalPdf.Source
+            .Replace("/Length 44", "/Length 9223372036854775807", StringComparison.Ordinal)
+            .Replace("endstream", "endstreem", StringComparison.Ordinal);
+        PdfReader pdf = PdfReader.Open(MinimalPdf.Build(source));
+
+        PdfStream contents = FirstPage(pdf).GetStream(PdfName.Get("Contents"))!;
+        Assert.Contains("Hello", System.Text.Encoding.ASCII.GetString(contents.DecodedSpan()), StringComparison.Ordinal);
+    }
+
     internal static PdfDictionary FirstPage(PdfReader pdf)
     {
         PdfDictionary pages = pdf.Catalog!.GetDictionary(PdfName.Get("Pages"))!;

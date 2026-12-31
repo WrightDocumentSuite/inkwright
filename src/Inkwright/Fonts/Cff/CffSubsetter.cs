@@ -198,7 +198,7 @@ internal static class CffSubsetter
         int size = (int)priv[0];
         int start = (int)priv[1];
 
-        if (size <= 0 || start <= 0 || start + size > font.Data.Length)
+        if (size <= 0 || start <= 0 || size > font.Data.Length - start)
             return default;
 
         Dictionary<int, double[]> dictionary = CffFont.ReadDictionary(font.Data.Span.Slice(start, size));
@@ -224,7 +224,7 @@ internal static class CffSubsetter
         int size = (int)operands[0];
         int offset = (int)operands[1];
 
-        if (size <= 0 || offset <= 0 || offset + size > font.Data.Length)
+        if (size <= 0 || offset <= 0 || size > font.Data.Length - offset)
             return default;
 
         Dictionary<int, double[]> priv = CffFont.ReadDictionary(font.Data.Span.Slice(offset, size));
@@ -424,7 +424,7 @@ internal static class CffSubsetter
         int size = (int)operands[0];
         int offset = (int)operands[1];
 
-        if (size <= 0 || offset <= 0 || offset + size > font.Data.Length)
+        if (size <= 0 || offset <= 0 || size > font.Data.Length - offset)
             return null;
 
         privateSize = size;
@@ -503,7 +503,7 @@ internal static class CffSubsetter
                 size = (int)priv[0];
                 int start = (int)priv[1];
 
-                if (size < 0 || start < 0 || start + size > font.Data.Length)
+                if (size < 0 || start < 0 || size > font.Data.Length - start)
                     return null;
 
                 if (size > 0 && start > 0)

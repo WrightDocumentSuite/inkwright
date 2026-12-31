@@ -385,6 +385,31 @@ public class CffSubsetTests
     }
 
     /// <summary>
+    /// Programs the fuzzer found. Each was read as a font and then failed with an index or a range
+    /// error, which no caller expects from a document that is merely damaged.
+    /// </summary>
+    /// <param name="program">The bytes of the program.</param>
+    [Theory]
+    // The operator that says where the outlines are comes without its operand.
+    [InlineData("0100040400010101024100010101030e110000000000010101020e")]
+    // An index whose second object ends before it starts: in the dictionaries and in the outlines.
+    [InlineData("010004040001010102410001010503a0110000000000010101020e")]
+    [InlineData("010004040001010102410001010103a0110000000000010101000e")]
+    public void RefusesADamagedProgramInsteadOfFailingOnIt(string program) =>
+        Assert.Null(CffFont.Read(Convert.FromHexString(program)));
+
+    [Fact]
+    public void ReadsNoCharsetFromAnOffsetBeforeTheProgram()
+    {
+        // Found by fuzzing: the dictionary puts the glyph names at a negative offset.
+        CffFont? font = CffFont.Read(
+            Convert.FromHexString("01000404000101010241000101010c951ee3f295117f0f000400000000000001"));
+
+        Assert.NotNull(font);
+        Assert.Null(CffCharset.Read(font));
+    }
+
+    /// <summary>
     /// A compact font program taken from a document in the corpus. Real embedded fonts are the
     /// material this subsetter has to survive, and they are more varied than anything written here
     /// by hand would be.
